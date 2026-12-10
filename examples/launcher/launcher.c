@@ -11,10 +11,6 @@
 #include "kernel_state.h"
 #include "com.h"
 
-#define F_BANK_FLG 0x06000008
-#define F_BANK_VAL 0x06000100
-
-extern const unsigned launcher_swi_table[];
 void launch_app(unsigned entry) __attribute__((noreturn));
 
 static unsigned flash16(unsigned addr) { return PSK_MMIO16(addr); }
@@ -55,7 +51,6 @@ void main(void) {
     psk_enable_irq();
     psk_enable_fiq();
     openpsk_dock_service();
-    PSK_RAM32(PSK_SWI_TABLE_PTR) = (unsigned)launcher_swi_table;
 
     for (unsigned n = 1; n <= 15; n++) {
         if (!is_executable(n)) continue;
@@ -70,26 +65,4 @@ void main(void) {
     volatile unsigned *vram = psk_vram_rows();
     for (int r = 0; r < LCD_HEIGHT; r++) vram[r] = (r & 1) ? 0xAAAAAAAAu : 0x55555555u;
     for (;;) psk_sleep();
-}
-
-/* SWI 03h - FlashWriteVirtual(sector, src): a virtual sector number (0x02000000 = sector 0),
- * translated through F_BANK_VAL/F_BANK_FLG to a physical sector. */
-unsigned launcher_flash_write_virtual(unsigned sector, unsigned src) {
-    extern unsigned swi_handler_write_flash_absolute(unsigned dest, unsigned src);
-    unsigned v = sector >> 6;
-    unsigned enabled = PSK_MMIO(F_BANK_FLG);
-    for (unsigned p = 0; p < 16; p++) {
-        if ((enabled & (1u << p)) && (PSK_MMIO(F_BANK_VAL + p * 4) & 0xFu) == v) {
-            return swi_handler_write_flash_absolute(FLASH_BASE_ABS + (p * 64 + (sector & 63)) * 128u,
-                                                    src);
-        }
-    }
-    return 1;
-}
-
-/* SWI 10h - FlashWritePhysical(sector, src): a physical sector number (0x08000000 = sector 0). */
-unsigned launcher_flash_write_physical(unsigned sector, unsigned src) {
-    extern unsigned swi_handler_write_flash_absolute(unsigned dest, unsigned src);
-    if (sector >= 1024) return 1;
-    return swi_handler_write_flash_absolute(FLASH_BASE_ABS + sector * 128u, src);
 }

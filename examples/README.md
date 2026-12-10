@@ -23,8 +23,7 @@ OpenPSK cannot start an application yet: it has no menu and SWI 09h is a stub. T
 therefore boot `launcher/`, which is OpenPSK's own vectors, SWIs and card-link engine with a
 loader in place of OpenPSK's clock demo. It finds the first executable on the card, maps its
 blocks at 0x02000000 through F_BANK_VAL/F_BANK_FLG, sets dir_index and jumps to the entrypoint
-in User mode with r0 = 0. It also replaces SWI 03h and 10h, which in OpenPSK take a byte address
-while applications pass a sector number. The apps themselves do not depend on the launcher.
+in User mode with r0 = 0. The apps themselves do not depend on the launcher.
 
 Each check is `build/check <name> build/launcher.bin build/<name>.mcd`.
 
