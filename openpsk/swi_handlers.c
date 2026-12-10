@@ -100,23 +100,20 @@ unsigned swi_handler_set_bcd_date_time(unsigned date, unsigned time) {
     return PSK_MMIO(RTC_DATE) >> 16;
 }
 
-/* ---- Flash memory write (SWI 3 relative, SWI 16 absolute) ----------------------------------------
- * Both SWIs program one 128-byte sector. The result is 0 = success, 1 = failure (kernel spec). The
- * physical flash command/data interface lives at FLASH_BASE_ABS for both calls; SWI 3 only differs
- * in translating an app-relative destination to physical first.
+/* ---- Flash memory write (SWI 03h FlashWriteVirtual, SWI 10h FlashWritePhysical) -----------------
+ * Both SWIs take a SECTOR NUMBER (0..3FFh, 128 bytes each), not an address, and program one sector.
+ * Result: 0 = okay, 1 = failed. The physical flash command/data interface lives at FLASH_BASE_ABS
+ * for both calls; SWI 03h only differs in translating a virtual sector to a physical one first.
  *
  * Faithful program sequence (PDA Hardware Spec "Write accesses"). The spec also requires the system
  * clock be at 4 MHz with no wait cycles before the call; OpenPSK runs at the boot clock (clkMode 7),
- * which the emulator treats as 4 MHz, so no SetClockFreq is issued here (TODO once SWI 4 lands). */
-static unsigned flash_write_sector(unsigned phys_dest, const unsigned char *src) {
-    /* Contract checks (kernel spec): sector-aligned destination inside flash, halfword-aligned src,
-     * src outside the flash area. Any violation -> failure. */
-    if (phys_dest < FLASH_BASE_ABS || phys_dest + FLASH_SECTOR_BYTES > FLASH_BASE_ABS + 0x20000u) {
-        return 1;
-    }
-    if ((phys_dest % FLASH_SECTOR_BYTES) != 0) return 1;
+ * which the emulator treats as 4 MHz, so no SetClockFreq is issued here. */
+static unsigned flash_write_sector(unsigned sector, const unsigned char *src) {
+    /* Contract checks: a sector inside the 128 KiB, a halfword-aligned src outside flash. */
+    if (sector >= FLASH_SECTORS) return 1;
     if (((unsigned)src & 1u) != 0) return 1;
     if ((unsigned)src >= FLASH_BASE_ABS && (unsigned)src < FLASH_BASE_ABS + 0x20000u) return 1;
+    const unsigned phys_dest = FLASH_BASE_ABS + sector * FLASH_SECTOR_BYTES;
 
     /* 1) Enable programming + page (sector) writes. */
     PSK_MMIO(FLASH_CTRL) = FLASH_ENPRG | FLASH_LOADPAGE;
@@ -131,27 +128,40 @@ static unsigned flash_write_sector(unsigned phys_dest, const unsigned char *src)
         for (int i = 0; i < FLASH_SECTOR_BYTES / 2; i++) d[i] = s[i];
     }
     /* Wait for completion (BUSY bit = 1 means done). Instant on the emulator; a real device takes
-     * ~20 ms. "Polling is not necessary" per the spec, but we honor the documented check. */
+     * ~20 ms. */
     while ((PSK_MMIO(FLASH_CTRL) & FLASH_BUSY) == 0) { }
     /* 6) Disarm: disable programming + page writes. */
     PSK_MMIO(FLASH_CTRL) = 0;
+
+    /* Compare the sector with the source; a mismatch is a failed write. */
+    {
+        volatile const unsigned short *d = (volatile const unsigned short *)phys_dest;
+        const unsigned short *s = (const unsigned short *)src;
+        for (int i = 0; i < FLASH_SECTOR_BYTES / 2; i++) {
+            if (d[i] != s[i]) return 1;
+        }
+    }
     return 0;
 }
 
-/* SWI 16 (0x10) - Write flash memory (absolute number). r0 = destination address (0x08000000-based,
- * sector 0 at 0x08000000), r1 = source data buffer. Returns 0 on success, 1 on failure. */
-unsigned swi_handler_write_flash_absolute(unsigned dest, unsigned src) {
-    return flash_write_sector(dest, (const unsigned char *)src);
+/* SWI 10h - FlashWritePhysical(sector, src): r0 = physical sector number (sector 0 at 08000000h),
+ * r1 = source buffer. Returns 0 = okay, 1 = failed. */
+unsigned swi_handler_write_flash_absolute(unsigned sector, unsigned src) {
+    return flash_write_sector(sector, (const unsigned char *)src);
 }
 
-/* SWI 3 - Write to flash memory (relative sectors). r0 = destination address (relative to
- * FLASH_BASE_REL = 0x02000000, where 0x02000000 is sector 0), r1 = source data buffer. The kernel
- * maps an app's relative sectors to physical flash via the active block map; with no app mapped
- * (OpenPSK booting as the kernel) the map is identity, so relative sector N == physical sector N.
- * The programming path is shared with SWI 16 and fully exercised. TODO: consult the live
- * FLASHACTIVEBlocks/FLASHVIRTUALAddr mapping once application launch is implemented. */
-unsigned swi_handler_write_flash_relative(unsigned dest, unsigned src) {
-    if (dest < FLASH_BASE_REL || dest >= FLASH_BASE_REL + 0x20000u) return 1;
-    unsigned phys = (dest - FLASH_BASE_REL) + FLASH_BASE_ABS;
-    return flash_write_sector(phys, (const unsigned char *)src);
+/* SWI 03h - FlashWriteVirtual(sector, src): r0 = virtual sector number (sector 0 at 02000000h, the
+ * running application's file), r1 = source buffer. Virtual bank v = sector / 64 is looked up in
+ * F_BANK_VAL: the FIRST physical block p whose value equals v is taken, and it must be enabled in
+ * F_BANK_FLG, else the call fails with 1 (the sector lies past the mapped file). The write then goes
+ * to physical sector p * 64 + sector % 64 through SWI 10h. */
+unsigned swi_handler_write_flash_relative(unsigned sector, unsigned src) {
+    const unsigned vbank = sector / FLASH_BANK_SECTORS;
+    for (unsigned p = 0; p < 16; p++) {
+        if (PSK_MMIO(F_BANK_VAL + p * 4u) != vbank) continue;
+        if ((PSK_MMIO(F_BANK_FLG) & (1u << p)) == 0) return 1;
+        return flash_write_sector(p * FLASH_BANK_SECTORS + sector % FLASH_BANK_SECTORS,
+                                  (const unsigned char *)src);
+    }
+    return 1;
 }

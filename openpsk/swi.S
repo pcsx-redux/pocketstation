@@ -109,7 +109,7 @@ swi_table:
     .word   swi_handler_reset                @ 00h  0  Software reset
     .word   swi_handler_set_user_callback    @ 01h  1  Set user callback
     .word   swi_handler_invoke_callback      @ 02h  2  Invoke user callback
-    .word   swi_handler_write_flash_relative @ 03h  3  Write flash (relative sectors)
+    .word   swi_handler_write_flash_relative @ 03h  3  FlashWriteVirtual(sector, src)
     .word   swi_handler_set_clock_freq       @ 04h  4  Set system clock frequency
     .word   swi_handler_default              @ 05h  5  Switch kernel mode               (COM chunk)
     .word   swi_handler_get_pda_status       @ 06h  6  Get PDA status
@@ -122,7 +122,7 @@ swi_table:
     .word   swi_handler_get_bcd_date         @ 0Dh 13  Read calendar
     .word   swi_handler_get_bcd_time         @ 0Eh 14  Read clock
     .word   swi_handler_write_serial         @ 0Fh 15  Write serial number (locked out)
-    .word   swi_handler_write_flash_absolute @ 10h 16  Write flash (absolute number)
+    .word   swi_handler_write_flash_absolute @ 10h 16  FlashWritePhysical(sector, src)
     .word   swi_handler_control_ps_comm      @ 11h 17  Control PlayStation communication
     .word   swi_handler_default              @ 12h 18  Get application status           (COM chunk)
     .word   swi_handler_get_ui_status        @ 13h 19  Get user interface status

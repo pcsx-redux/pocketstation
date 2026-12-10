@@ -112,10 +112,9 @@ static void card_write(void) {
     if (com_exchange(0x5D)) return;
     if (msb >= 4 || host_chk != chk) { com_exchange((host_chk != chk) ? 'N' : 0xFF); return; }
     /* program the sector into flash (absolute), then acknowledge */
-    extern unsigned swi_handler_write_flash_absolute(unsigned dest, unsigned src);
+    extern unsigned swi_handler_write_flash_absolute(unsigned sector, unsigned src);
     unsigned sector = (msb << 8) | lsb;
-    unsigned ok = swi_handler_write_flash_absolute(FLASH_BASE_ABS + sector * 128u,
-                                                   (unsigned)PSK_SECTOR_BUF);
+    unsigned ok = swi_handler_write_flash_absolute(sector, (unsigned)PSK_SECTOR_BUF);
     if (ok == 0) card_written = 1;                  /* FLAG reads 0x00 from now on */
     com_exchange(ok == 0 ? 0x47 : 'N');             /* 'G' ok / 'N' fail */
 }
