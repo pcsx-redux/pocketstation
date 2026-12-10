@@ -18,7 +18,7 @@
  * it; the documented write sequence is: arm FLASH_CTRL (ENPRG|LOADPAGE), run the JEDEC unlock
  * (0xFFAA->0x080055AA, 0xFF55->0x08002A54, 0xFFA0->0x080055AA), write up to 64 halfwords to the
  * target sector, poll BUSY, then disarm. The command/data interface is at the PHYSICAL base
- * (0x08000000); SWI 3 (relative) translates app-relative addresses to physical before driving it. */
+ * (0x08000000); SWI 03h translates a virtual sector number to a physical one before driving it. */
 #define FLASH_CTRL 0x06000010    /* FLASHDataController */
 #define FLASH_ENPRG    (1u << 0) /* enable programming */
 #define FLASH_LOCK     (1u << 1) /* 1 = disable data writes */
@@ -26,11 +26,18 @@
 #define FLASH_LOADPAGE (1u << 5) /* enable page (sector) writes */
 #define FLASH_LOADSGN  (1u << 6) /* enable system-signature writes */
 
-#define FLASH_BASE_ABS   0x08000000u /* physical flash; SWI 16 absolute sector 0. */
-#define FLASH_BASE_REL   0x02000000u /* virtual app flash; SWI 3 relative sector 0. */
+#define FLASH_BASE_ABS   0x08000000u /* physical flash; SWI 10h sector 0. */
+#define FLASH_BASE_REL   0x02000000u /* virtual app flash; SWI 03h sector 0. */
 #define FLASH_UNLOCK_A   0x080055AAu /* JEDEC command address 1. */
 #define FLASH_UNLOCK_B   0x08002A54u /* JEDEC command address 2. */
 #define FLASH_SECTOR_BYTES 128       /* one sector = 128 bytes = 64 halfwords. */
+#define FLASH_SECTORS    1024        /* 128 KiB of sectors, 0..3FFh. */
+#define FLASH_BANK_SECTORS 64        /* one 8 KiB block / virtual bank = 64 sectors. */
+
+/* Virtual flash mapping: physical 8 KiB block p appears at 02000000h + F_BANK_VAL[p] * 2000h when
+ * bit p of F_BANK_FLG is set. */
+#define F_BANK_FLG 0x06000008
+#define F_BANK_VAL 0x06000100       /* 16 words, one per physical block */
 
 /* Factory serial number (FLASHSerial, PDA HW Spec). Two 16-bit halfwords; the full 32-bit serial is
  * (F_SN_HI << 16) | F_SN_LO. SWI 10 reads it; SWI 15 (write) is locked out in the retail kernel. */

@@ -36,6 +36,7 @@ What changed since the donation:
 - `openpsk/` - OpenPSK, a minimal open-source kernel that can stand in for the
   retail `kernel.bin`, the way OpenBIOS stands in for the PS1 BIOS. Build it
   with `make -C openpsk` and an `arm-none-eabi` toolchain.
+  `tests/openpsk/` checks its flash-write SWIs against the retail behaviour.
 
 ## License
 

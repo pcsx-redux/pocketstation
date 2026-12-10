@@ -29,3 +29,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
       - name: Savestate round trip on OpenPSK
         run: make -C tests/savestate check -j"$(nproc)"
+  openpsk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the ARM toolchain for OpenPSK
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+      - name: OpenPSK flash-write SWIs
+        run: make -C tests/openpsk check -j"$(nproc)"
