@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - name: Build and run the CPU tests
         run: make -C tests/cpu check -j"$(nproc)"
+      - name: Run the hardware edge-case tests
+        run: make -C tests/cpu check-hw-edge -j"$(nproc)"
   savestate:
     runs-on: ubuntu-24.04
     steps:
