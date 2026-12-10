@@ -19,6 +19,9 @@ What a PS1 program sends, with the file starting at block B (from the card direc
 (CHK = MSB ^ LSB ^ every data byte.) There is no MIPS toolchain here, so the check plays the
 PS1 side from the host through the core's card-link calls, two round trips with different data.
 
+A started app has the card link off, so the app turns it on with SWI 11h and calls SWI 05h
+every loop to follow docking.
+
 The app also lists FUNC 80h in its function table, returning the last reply, for a PS1 that
-uses command 5Bh. OpenPSK only serves its own FUNC 00h, so that part of the check is an
-expected failure for now.
+uses command 5Bh. The retail kernel serves it; OpenPSK only serves its own FUNC 00h, so on
+the launcher that part of the check is an expected failure for now.

@@ -98,3 +98,17 @@ _Static_assert(sizeof(struct psk_title) == 128, "title sector is 80h bytes");
 /* Each app supplies the 32x32 mono icon the PocketStation menu shows (common/psk_header.c lists
  * it in the executable icon list). */
 extern const unsigned int psk_mono_icon[32];
+
+/* SWI 11h - SetComOnOff(on): enable (1) or disable (0) the card link while the app runs. A
+ * started application has it off; when undocked, enabling it only takes effect at the next dock. */
+static inline void psk_set_com(unsigned on) {
+    register unsigned r0 __asm__("r0") = on;
+    __asm__ volatile("swi #0x11" : "+r"(r0) : : "r1", "r2", "r3", "memory");
+}
+
+/* SWI 05h - SenseAutoCom(): after a dock or undock edge, bring the card link up or down to match.
+ * Call it once per frame. */
+static inline void psk_sense_com(void) {
+    register unsigned r0 __asm__("r0");
+    __asm__ volatile("swi #0x05" : "=r"(r0) : : "r1", "r2", "r3", "memory");
+}

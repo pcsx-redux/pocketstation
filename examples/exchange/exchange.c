@@ -62,7 +62,9 @@ int main(void) {
     unsigned last = 0, answered = 0;
     PSK_MMIO(LCD_MODE) = LCD_MODE_ENABLED;
     show(0);
+    psk_set_com(1);
     for (;;) {
+        psk_sense_com(); /* follow docking: the link starts off when an app is launched */
         /* Flash is read in words: byte reads are not safe on all of it. */
         if (inbox[0] != REQUEST_MAGIC) continue;
         unsigned seq = inbox[1] & 0xFFu;

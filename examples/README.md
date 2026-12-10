@@ -27,3 +27,13 @@ in User mode with r0 = 0. It also replaces SWI 03h and 10h, which in OpenPSK tak
 while applications pass a sector number. The apps themselves do not depend on the launcher.
 
 Each check is `build/check <name> build/launcher.bin build/<name>.mcd`.
+
+## On the retail kernel
+
+    make -C examples check-retail KERNEL=/path/to/kernel.bin [FRAMES=dir]
+
+runs the same checks on the retail kernel. That kernel is not in this tree or in CI. The device
+boots undocked and the check walks the menu with the buttons: Fire at the boot screen, Up and
+Fire to accept the date, Right to open the application menu, Fire to start the app. The
+exchange example is docked after it starts. Every step's LCD is written to `FRAMES/<name>/`.
+On this kernel the FUNC 80h check is a plain check, and passes.

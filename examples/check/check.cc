@@ -61,7 +61,10 @@ struct Reply {
 
 void select(PocketStation& dev) {
     dev.comSetSelected(true);
-    dev.runCycles(2000);  // the kernel takes its FIQ at the select, before the first byte
+    // The kernel takes its FIQ at the select and waits for the first byte. The retail kernel gives
+    // up after roughly 1000 cycles (measured: a 1000-cycle lead plus a 150-cycle gap gets no
+    // answer, 500 does); the PS1 selects about 60 us (~240 cycles) before its first byte completes.
+    dev.runCycles(200);
 }
 
 void deselect(PocketStation& dev) {
@@ -73,7 +76,13 @@ void deselect(PocketStation& dev) {
 Reply command(PocketStation& dev, const std::vector<uint8_t>& out) {
     Reply r;
     select(dev);
+    bool first = true;
     for (uint8_t b : out) {
+        // The PS1 clocks the next byte some time after the /ACK. The retail kernel misses the
+        // command byte when it comes straight after the ack (measured: 0 and 1000 cycles fail,
+        // 50 to 300 work), so leave 150.
+        if (!first) dev.runCycles(150);
+        first = false;
         dev.comBeginTransfer(b);
         bool acked = false;
         for (int i = 0; i < 400 && !acked; i++) {
@@ -86,6 +95,13 @@ Reply command(PocketStation& dev, const std::vector<uint8_t>& out) {
     }
     deselect(dev);
     return r;
+}
+
+// What came back, for a failed command: each reply byte, '+' if the card acknowledged it.
+void dump(const char* what, const Reply& r) {
+    std::printf("  %s:", what);
+    for (size_t i = 0; i < r.bytes.size(); i++) std::printf(" %02X%c", r.bytes[i], r.acked[i] ? '+' : '-');
+    std::printf("\n");
 }
 
 // Write Sector (57h): 81 57 00 00 MSB LSB, 128 data bytes, checksum, then three bytes for the
@@ -101,7 +117,9 @@ bool writeSector(PocketStation& dev, int sector, const std::vector<uint8_t>& dat
     c.resize(c.size() + 3, 0x00);
     const Reply r = command(dev, c);
     const size_t n = r.bytes.size();
-    return r.bytes[n - 3] == 0x5C && r.bytes[n - 2] == 0x5D && r.bytes[n - 1] == 0x47;
+    const bool ok = r.bytes[n - 3] == 0x5C && r.bytes[n - 2] == 0x5D && r.bytes[n - 1] == 0x47;
+    if (!ok) dump("57h reply", r);
+    return ok;
 }
 
 // Read Sector (52h). The data starts after the "5D MSB LSB" echo; it is located from the echo, not
@@ -116,13 +134,55 @@ std::vector<uint8_t> readSector(PocketStation& dev, int sector) {
         std::vector<uint8_t> data(r.bytes.begin() + k + 3, r.bytes.begin() + k + 3 + 128);
         uint8_t chk = msb ^ lsb;
         for (uint8_t b : data) chk ^= b;
-        if (r.bytes[k + 3 + 128] != chk || r.bytes[k + 4 + 128] != 0x47) return {};
+        if (r.bytes[k + 3 + 128] != chk || r.bytes[k + 4 + 128] != 0x47) break;
         return data;
     }
+    dump("52h reply", r);
     return {};
 }
 
 // ---- the examples ---------------------------------------------------------------------------------
+
+// ---- menu navigation (retail kernel) ---------------------------------------------------------------
+
+// One step of a button script: "w0.5" waits half a second; F R L D U taps Fire, Right, Left,
+// Down or Up (held 0.1 s, then 0.4 s to settle); "dock"/"undock" move the device. Each step's
+// frame goes to <dir>/<NN>-<step>.txt when dir is set.
+int frameNo = 0;
+
+void saveFrame(const PocketStation& dev, const std::string& dir, const std::string& step) {
+    if (dir.empty()) return;
+    char name[64];
+    std::snprintf(name, sizeof(name), "/%02d-%s.txt", frameNo++, step.c_str());
+    std::ofstream f(dir + name);
+    f << "step " << step << ", lcd " << (dev.lcdEnabled() ? "on" : "off") << "\n";
+    for (const auto& row : lcd(dev)) f << row << "\n";
+}
+
+bool step(PocketStation& dev, const std::string& s) {
+    static const std::string keys = "FRLDU";
+    if (s.rfind("exec", 0) == 0) {
+        // BU command 59h: ask the kernel to start the file at dir_index N (the PS1's McxExecApl).
+        const int n = std::stoi(s.substr(4));
+        command(dev, {0x81, 0x59, 0x00, uint8_t(n >> 8), uint8_t(n), 0x00, 0x00, 0x00, 0x00});
+        dev.runCycles(kSecond / 2);
+    } else if (s == "dock" || s == "undock") {
+        dev.setDocked(s == "dock");
+        dev.runCycles(kSecond / 2);
+    } else if (s.size() > 1 && s[0] == 'w') {
+        dev.runCycles(uint64_t(std::stod(s.substr(1)) * kSecond));
+    } else if (!s.empty() && keys.find(s[0]) != std::string::npos && (s.size() == 1 || s[1] == ':')) {
+        const double hold = s.size() > 2 ? std::stod(s.substr(2)) : 0.1;
+        dev.setButtons(1u << keys.find(s[0]));
+        dev.runCycles(uint64_t(hold * kSecond));
+        dev.setButtons(0);
+        dev.runCycles(kSecond * 2 / 5);
+    } else {
+        std::fprintf(stderr, "bad step %s\n", s.c_str());
+        return false;
+    }
+    return true;
+}
 
 PocketStation* boot(const std::vector<uint8_t>& kernel, const std::vector<uint8_t>& card, bool docked) {
     auto* dev = new PocketStation;
@@ -207,7 +267,7 @@ std::vector<uint8_t> expectedReply(const std::vector<uint8_t>& req) {
     return d;
 }
 
-void exchange(PocketStation& dev, const std::vector<uint8_t>& card) {
+void exchange(PocketStation& dev, const std::vector<uint8_t>& card, bool openpsk) {
     const int block = appBlock(card);
     check(block > 0, "exchange: the card holds a PocketStation executable");
     if (block <= 0) return;
@@ -236,6 +296,10 @@ void exchange(PocketStation& dev, const std::vector<uint8_t>& card) {
     const bool ok = r.bytes[2] == 0xFF && r.bytes[3] == 0x00 && r.bytes[4] == 0x80 &&
                     std::vector<uint8_t>(r.bytes.begin() + 5, r.bytes.begin() + 133) == last &&
                     r.bytes[133] == 0xFF;
+    if (!openpsk) {
+        check(ok, "exchange: FUNC 80h (5Bh) returns the last reply");
+        return;
+    }
     // OpenPSK resolves only the kernel's own FUNC 00h (func_lookup in openpsk/com.c), so this
     // fails until applications' function tables are routed. An unexpected pass is a failure, so
     // the expectation gets updated when that lands.
@@ -246,8 +310,12 @@ void exchange(PocketStation& dev, const std::vector<uint8_t>& card) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::fprintf(stderr, "usage: %s hello|buttons|exchange <kernel.bin> <card.mcd>\n", argv[0]);
+    if (argc < 4) {
+        std::fprintf(stderr,
+                     "usage: %s hello|buttons|exchange|nav <kernel.bin> <card.mcd> [--frames DIR] [steps...]\n"
+                     "  with steps (a menu walk for a kernel that launches from its menu), the device boots\n"
+                     "  undocked, runs the steps, then the checks; nav only runs the steps\n",
+                     argv[0]);
         return 2;
     }
     const std::string test = argv[1];
@@ -258,13 +326,30 @@ int main(int argc, char** argv) {
                      card.size());
         return 2;
     }
-    PocketStation* dev = boot(kernel, card, test == "exchange");
-    if (test == "hello") {
+    std::string frames;
+    std::vector<std::string> steps;
+    for (int a = 4; a < argc; a++) {
+        if (std::string(argv[a]) == "--frames" && a + 1 < argc) {
+            frames = argv[++a];
+        } else {
+            steps.push_back(argv[a]);
+        }
+    }
+    PocketStation* dev = boot(kernel, card, steps.empty() && test == "exchange");
+    saveFrame(*dev, frames, "boot");
+    for (const auto& s : steps) {
+        if (!step(*dev, s)) return 2;
+        saveFrame(*dev, frames, s);
+    }
+    if (test == "nav") {
+        for (const auto& row : lcd(*dev)) std::printf("%s\n", row.c_str());
+        return 0;
+    } else if (test == "hello") {
         hello(*dev);
     } else if (test == "buttons") {
         buttons(*dev);
     } else if (test == "exchange") {
-        exchange(*dev, card);
+        exchange(*dev, card, steps.empty());
     } else {
         std::fprintf(stderr, "unknown example %s\n", test.c_str());
         return 2;

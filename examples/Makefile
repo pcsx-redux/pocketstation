@@ -117,8 +117,29 @@ check-$(1): $(B)/check $(B)/launcher.bin $(B)/$(1).mcd
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call check_rule,$(e))))
 
+# The same checks on a real kernel, which starts apps from its own menu. Not in CI: the retail
+# kernel cannot be distributed. The device boots undocked (a cold boot asks for the date: Fire,
+# Up to pick the year, Fire to confirm), Right opens the application menu, Fire starts the app.
+# The exchange example is docked once running. Each step's LCD goes to $(FRAMES)/<name>/.
+#   make -C examples check-retail KERNEL=/path/to/kernel.bin [FRAMES=dir]
+FRAMES       ?= $(B)/retail-frames
+MENU_STEPS    = w2 F U F w3 R w1 F w1
+STEPS_hello   = $(MENU_STEPS)
+STEPS_buttons = $(MENU_STEPS)
+STEPS_exchange = $(MENU_STEPS) dock w1
+
+check-retail: $(foreach e,$(EXAMPLES),check-retail-$(e))
+
+define retail_rule
+check-retail-$(1): $(B)/check $(B)/$(1).mcd
+	@test -n "$$(KERNEL)" || { echo "set KERNEL=/path/to/kernel.bin"; exit 2; }
+	rm -rf $$(FRAMES)/$(1) && mkdir -p $$(FRAMES)/$(1)
+	$(B)/check $(1) $$(KERNEL) $(B)/$(1).mcd --frames $$(FRAMES)/$(1) $$(STEPS_$(1))
+endef
+$(foreach e,$(EXAMPLES),$(eval $(call retail_rule,$(e))))
+
 clean:
 	rm -rf $(B)
 
-.PHONY: all check clean $(foreach e,$(EXAMPLES),check-$(e))
+.PHONY: all check check-retail clean $(foreach e,$(EXAMPLES),check-$(e) check-retail-$(e))
 .SECONDARY:
