@@ -267,6 +267,21 @@ bool ldmExceptionReturn() {
     return ok;
 }
 
+// Each exception mode has its own SPSR: re-entering FIQ must bring back FIQ's, not keep the one
+// belonging to the mode being left.
+bool fiqSpsrBanked() {
+    Rig t;
+    t.mode(FIQ);
+    t.spsr().raw = 0x1D3;  // FIQ's saved CPSR
+    t.mode(SVC);
+    t.spsr().raw = 0x10;  // SVC's saved CPSR
+    t.mode(FIQ);
+    bool ok = expect("FIQ SPSR restored on entry", t.spsr().raw, 0x1D3);
+    t.mode(SVC);
+    ok &= expect("SVC SPSR survives the round trip", t.spsr().raw, 0x10);
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -283,6 +298,7 @@ int main() {
     run("STM^ writes back a banked base in the current mode", stmUserBankBankedBase);
     run("LDM^ without pc loads the user bank", ldmUserBank);
     run("LDM^ with pc returns via SPSR", ldmExceptionReturn);
+    run("re-entering FIQ restores FIQ's SPSR", fiqSpsrBanked);
     std::printf("%d failing case(s)\n", failures);
     return failures ? 1 : 0;
 }
