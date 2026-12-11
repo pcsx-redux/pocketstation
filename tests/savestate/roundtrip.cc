@@ -4,8 +4,7 @@
 // after loading the state back, and on a second device that loads it. The card bytes, the LCD and
 // the final state blob of the three runs must be identical.
 //   make -C tests/savestate check     (OpenPSK, built from ../../openpsk)
-// KERNEL=path overrides the kernel. The workload checks (the read and write answers) are written
-// for OpenPSK's card handler and fail on the retail kernel; the round-trip checks pass on both.
+// KERNEL=path overrides the kernel; every check holds on OpenPSK and on the retail kernel.
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -23,6 +22,12 @@ constexpr uint64_t kSecond = 3997696;  // ARM7 cycles per second at the boot clo
 constexpr int kReadSector = 5;
 constexpr int kWriteSector = 9;
 constexpr int kSaveAt = 70;  // the read's exchange in flight when the state is saved
+// Host pacing, in ARM cycles. The retail kernel misses the first byte when it arrives more than
+// ~1000 cycles after /SEL (or under ~50), and misses a byte sent within a few cycles of the
+// previous acknowledge. A PS1 byte takes 32 us (~128 cycles) on the wire, so a real host never
+// does either. The lead matches Redux's c_pocketstationSelectLead.
+constexpr uint64_t kSelectLead = 250;
+constexpr uint64_t kByteGap = 100;
 
 int failures = 0;
 
@@ -56,6 +61,7 @@ uint8_t finishExchange(PocketStation& dev, Rec& rec) {
 }
 
 uint8_t exchange(PocketStation& dev, uint8_t in, Rec& rec) {
+    dev.runCycles(kByteGap);
     dev.comBeginTransfer(in);
     return finishExchange(dev, rec);
 }
@@ -81,7 +87,7 @@ std::vector<uint8_t> writeCommand(int n, const uint8_t* data) {
 
 void select(PocketStation& dev) {
     dev.comSetSelected(true);
-    dev.runCycles(2000);  // the kernel takes its FIQ at the select, before the first byte
+    dev.runCycles(kSelectLead);  // the kernel takes its FIQ at the select, before the first byte
 }
 
 void deselect(PocketStation& dev) {
@@ -163,6 +169,7 @@ int main(int argc, char** argv) {
     const auto read = readCommand(kReadSector);
     select(a);
     for (int i = 0; i < kSaveAt; i++) exchange(a, read[i], prefix);
+    a.runCycles(kByteGap);
     a.comBeginTransfer(read[kSaveAt]);
     a.runCycles(3);
     const bool inFlight = !a.comAcked();
