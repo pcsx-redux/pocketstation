@@ -10,15 +10,13 @@ enum LoadStoreMultipleAddrMode {
 template <LoadStoreMultipleAddrMode addrMode, bool writeback, bool switchToUser>
 void ARM_handleSTM (u32 instruction) {
     const auto currentMode = (CPUModes) cpsr.mode;
-    if constexpr (switchToUser) {
-        Helpers::panic("User mode STM");
-        setMode (User);
-    }
-
     const auto rlist = instruction & 0xFFFF; 
     const auto rbIndex = (instruction >> 16) & 0xF;
-    auto sp = registers[rbIndex];
+    auto sp = registers[rbIndex]; // base from the current mode's bank
     const auto startingSP = sp;
+
+    // S bit: store the user-bank r8-r14 whatever the current mode
+    if constexpr (switchToUser) setMode (User);
     
     if (!rlist) Helpers::panic ("STM with empty rlist");
     if (rbIndex == 15) Helpers::panic ("STM with r15 as rb");
@@ -44,13 +42,11 @@ void ARM_handleSTM (u32 instruction) {
         }
     }
 
+    if constexpr (switchToUser) setMode ((CPUModes) currentMode);
+
+    // Writeback with S set is unpredictable; it goes to the current mode's base register
     if constexpr (writeback) {
         registers[rbIndex] = sp;
-    }
-
-    if constexpr (switchToUser) {
-        if ((1 << 15) & instruction) Helpers::panic ("User mode STM with r15 in rlist");
-        setMode ((CPUModes) currentMode);
     }
 
     registers [15] += 4; // fake pipeline   
@@ -67,10 +63,8 @@ void ARM_handleLDM (u32 instruction) {
 
     bool switchMode = switchToUser && (((1 << 15) & rlist) == 0);
 
-    if (switchMode) {
-        Helpers::panic("User mode LDM");
-        setMode(User);
-    }
+    // S bit without r15: load the user-bank r8-r14 (base was read in the current mode)
+    if (switchMode) setMode(User);
     
     if (!rlist) Helpers::panic ("LDM with empty rlist");
     if (rbIndex == 15) Helpers::panic ("LDM with r15 as rb");

@@ -26,6 +26,7 @@ using Regs = std::array<u32, 16>;
 using Callback = void (CPU::*)(u32);
 using ArmLut = std::array<Callback, 4096>;
 using ThumbLut = std::array<Callback, 256>;
+using SetModeFn = void(CPUModes);
 ROB(RegsTag, Regs, registers)
 ROB(CpsrTag, PSR, cpsr)
 ROB(SpsrTag, PSR, spsr)
@@ -33,6 +34,7 @@ ROB(ReadTag, uintptr_t*, readTable)
 ROB(WriteTag, uintptr_t*, writeTable)
 ROB(ArmTag, ArmLut, ARM_LUT)
 ROB(ThumbTag, ThumbLut, Thumb_LUT)
+ROB(SetModeTag, SetModeFn, setMode)
 #undef ROB
 
 namespace {
@@ -54,6 +56,21 @@ struct Rig {
     u32& r(int n) { return (cpu.*get(RegsTag{}))[n]; }
     PSR& cpsr() { return cpu.*get(CpsrTag{}); }
     PSR& spsr() { return cpu.*get(SpsrTag{}); }
+    void mode(CPUModes m) { (cpu.*get(SetModeTag{}))(m); }
+    // User sp/lr = 0x1111/0x2222, then SVC with its own sp/lr = 0x3333/0x4444.
+    void userAndSvc() {
+        mode(System);
+        r(13) = 0x1111;
+        r(14) = 0x2222;
+        mode(SVC);
+        r(13) = 0x3333;
+        r(14) = 0x4444;
+    }
+    u32 get32(u32 a) {
+        u32 v;
+        std::memcpy(&v, &bus.wram[a], 4);
+        return v;
+    }
 };
 
 int failures = 0;
@@ -181,6 +198,75 @@ bool releaseClearsRequest() {
     return ok;
 }
 
+// STM(2): with the S bit the user-bank r8-r14 are stored whatever the current mode. The retail
+// kernel saves a task's context with STMIA r0!,{sp,lr}^ from SVC.
+bool stmUserBank() {
+    Rig t;
+    t.userAndSvc();
+    t.r(0) = 0x100;
+    t.arm(0xE8E06000);  // STMIA r0!,{sp,lr}^
+    bool ok = expect("stored sp is the user one", t.get32(0x100), 0x1111);
+    ok &= expect("stored lr is the user one", t.get32(0x104), 0x2222);
+    ok &= expect("r0 advanced by 8", t.r(0), 0x108);
+    ok &= expect("still in SVC", t.cpsr().mode, SVC);
+    ok &= expect("SVC sp untouched", t.r(13), 0x3333);
+    ok &= expect("SVC lr untouched", t.r(14), 0x4444);
+    t.mode(System);
+    ok &= expect("user sp untouched", t.r(13), 0x1111);
+    ok &= expect("user lr untouched", t.r(14), 0x2222);
+    return ok;
+}
+
+// Writeback with S set is UNPREDICTABLE; the core takes the base from, and writes it back to,
+// the current mode's bank, so a banked base (SVC sp) moves and the user sp does not.
+bool stmUserBankBankedBase() {
+    Rig t;
+    t.userAndSvc();
+    t.r(13) = 0x200;
+    t.r(1) = 0x5555;
+    t.arm(0xE96D4002);  // STMDB sp!,{r1,lr}^
+    bool ok = expect("stored r1", t.get32(0x1F8), 0x5555);
+    ok &= expect("stored lr is the user one", t.get32(0x1FC), 0x2222);
+    ok &= expect("SVC sp written back", t.r(13), 0x1F8);
+    t.mode(System);
+    ok &= expect("user sp untouched", t.r(13), 0x1111);
+    return ok;
+}
+
+// LDM(2): with the S bit and no r15 in the list the loads go to the user bank only.
+bool ldmUserBank() {
+    Rig t;
+    t.userAndSvc();
+    t.r(0) = 0x100;
+    t.put32(0x100, 0xAAAA);
+    t.put32(0x104, 0xBBBB);
+    t.arm(0xE8D06000);  // LDMIA r0,{sp,lr}^
+    bool ok = expect("r0 not written back", t.r(0), 0x100);
+    ok &= expect("still in SVC", t.cpsr().mode, SVC);
+    ok &= expect("SVC sp untouched", t.r(13), 0x3333);
+    ok &= expect("SVC lr untouched", t.r(14), 0x4444);
+    t.mode(System);
+    ok &= expect("user sp loaded", t.r(13), 0xAAAA);
+    ok &= expect("user lr loaded", t.r(14), 0xBBBB);
+    return ok;
+}
+
+// LDM(3): with r15 in the list the registers load in the current mode and CPSR <- SPSR.
+bool ldmExceptionReturn() {
+    Rig t;
+    t.userAndSvc();
+    t.spsr().raw = 0x10;  // return to User
+    t.r(0) = 0x100;
+    t.put32(0x100, 0x7777);
+    t.put32(0x104, 0x200);
+    t.arm(0xE8D08002);  // LDMIA r0,{r1,pc}^
+    bool ok = expect("mode from SPSR", t.cpsr().mode, User);
+    ok &= expect("r1 loaded", t.r(1), 0x7777);
+    ok &= expect("pc loaded + 8", t.r(15), 0x208);
+    ok &= expect("user sp intact", t.r(13), 0x1111);
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -193,6 +279,10 @@ int main() {
     run("undefined instruction takes the UND exception", undefinedArm);
     run("INT_MASK_CLR drops a held button request", maskClearsHeldButton);
     run("button release drops its request", releaseClearsRequest);
+    run("STM^ stores the user bank from SVC", stmUserBank);
+    run("STM^ writes back a banked base in the current mode", stmUserBankBankedBase);
+    run("LDM^ without pc loads the user bank", ldmUserBank);
+    run("LDM^ with pc returns via SPSR", ldmExceptionReturn);
     std::printf("%d failing case(s)\n", failures);
     return failures ? 1 : 0;
 }
