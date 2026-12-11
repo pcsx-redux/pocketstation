@@ -63,7 +63,8 @@ Run and exchange are only tried on a card the kernel downloaded.
    Pocket Dungeon and Pocket Zero do not reach that path. This is an open gap in
    the core.
 2. OpenPSK run: OpenPSK has no BU 59h (it answers FLAG 08 and never acks the
-   next byte), and its SWI 09h (DoExecute) is the default handler, so no file
+   next byte), and its SWI 09h (DoExecute, listed as "Terminate/suspend
+   application" in the kernel's SWI table) is the default handler, so no file
    can be started. The LCD keeps OpenPSK's own demo frame. Open gap.
 3. OpenPSK download, Pocket Dungeon: the game reports that no PocketStation is
    in slot 1 and writes nothing. The same input sequence under the retail kernel
