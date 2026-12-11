@@ -33,9 +33,9 @@ Run and exchange are only tried on a card the kernel downloaded.
 
 | Title | Serial | Retail download | Retail run | OpenPSK download | OpenPSK run |
 |---|---|---|---|---|---|
-| Pocket Tuner | SLPS-02218 | PASS | FAIL (1) | PASS | FAIL (2) |
+| Pocket Tuner | SLPS-02218 | PASS | PASS (1) | PASS | FAIL (2) |
 | Pocket Dungeon | SCPS-10075 | PASS | PASS | FAIL (3) | - |
-| DigimonTamers PocketCulumon | SLPS-03211 | PASS | FAIL (1) | PASS | FAIL (2) |
+| DigimonTamers PocketCulumon | SLPS-03211 | PASS | PASS (1) | PASS | FAIL (2) |
 | Street Fighter Zero 3 (Pocket Zero) | SLPS-01777 | PASS | PASS | FAIL (4) | - |
 | Pocket Jiman | SCPS-10104 | NOT DRIVEN (a) | - | NOT DRIVEN (a) | - |
 | Pocket DigimonWorld | SLPS-02800 | NOT DRIVEN (a) | - | NOT DRIVEN (a) | - |
@@ -56,12 +56,11 @@ Run and exchange are only tried on a card the kernel downloaded.
 
 ## Notes
 
-1. Retail run, Tuner and Culumon: BU 59h is accepted and the minigame is
-   launched, then the core aborts with `[FATAL] User mode STM`. The kernel
-   executes `stmia r0!, {sp, lr}^` (store the user-bank sp and lr) in SVC mode,
-   and `ARM_handleSTM` panics on the S bit before its user-bank switch.
-   Pocket Dungeon and Pocket Zero do not reach that path. This is an open gap in
-   the core.
+1. Retail run, Tuner and Culumon: the kernel saves task context with
+   `stmia r0!, {sp, lr}^`, which aborted the core until #22 implemented the
+   S-bit forms of STM and LDM. These two cells were re-measured with #22 on the
+   same downloaded cards. Neither aborts. The LCD changes after each button
+   press.
 2. OpenPSK run: OpenPSK has no BU 59h (it answers FLAG 08 and never acks the
    next byte), and its SWI 09h (DoExecute, listed as "Terminate/suspend
    application" in the kernel's SWI table) is the default handler, so no file
