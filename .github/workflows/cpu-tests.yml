@@ -39,3 +39,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
       - name: OpenPSK flash-write SWIs
         run: make -C tests/openpsk check -j"$(nproc)"
+  examples:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the ARM toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+      - name: Build the examples and check them on the core
+        run: make -C examples check -j"$(nproc)"

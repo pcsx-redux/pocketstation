@@ -37,6 +37,8 @@ What changed since the donation:
   retail `kernel.bin`, the way OpenBIOS stands in for the PS1 BIOS. Build it
   with `make -C openpsk` and an `arm-none-eabi` toolchain.
   `tests/openpsk/` checks its flash-write SWIs against the retail behaviour.
+- `examples/` - small PocketStation applications (LCD, buttons, card exchange with
+  a PS1), each a memory card file, with headless checks: `make -C examples check`.
 
 ## License
 
