@@ -34,9 +34,9 @@ Run and exchange are only tried on a card the kernel downloaded.
 | Title | Serial | Retail download | Retail run | OpenPSK download | OpenPSK run |
 |---|---|---|---|---|---|
 | Pocket Tuner | SLPS-02218 | PASS | PASS (1) | PASS | FAIL (2) |
-| Pocket Dungeon | SCPS-10075 | PASS | PASS | FAIL (3) | - |
+| Pocket Dungeon | SCPS-10075 | PASS | PASS | PASS (3) | NOT DRIVEN (2) |
 | DigimonTamers PocketCulumon | SLPS-03211 | PASS | PASS (1) | PASS | FAIL (2) |
-| Street Fighter Zero 3 (Pocket Zero) | SLPS-01777 | PASS | PASS | FAIL (4) | - |
+| Street Fighter Zero 3 (Pocket Zero) | SLPS-01777 | PASS | PASS | PASS (3) | NOT DRIVEN (2) |
 | Pocket Jiman | SCPS-10104 | NOT DRIVEN (a) | - | NOT DRIVEN (a) | - |
 | Pocket DigimonWorld | SLPS-02800 | NOT DRIVEN (a) | - | NOT DRIVEN (a) | - |
 | Pocket Zanmai (PAQA trial) | PAPX-90094 | NOT DRIVEN (a) | - | NOT DRIVEN (a) | - |
@@ -61,17 +61,17 @@ Run and exchange are only tried on a card the kernel downloaded.
    S-bit forms of STM and LDM. These two cells were re-measured with #22 on the
    same downloaded cards. Neither aborts. The LCD changes after each button
    press.
-2. OpenPSK run: OpenPSK has no BU 59h (it answers FLAG 08 and never acks the
-   next byte), and its SWI 09h (DoExecute, listed as "Terminate/suspend
+2. OpenPSK run: these cells were measured before #24, when OpenPSK did not
+   answer BU 59h. #24 records the start-file request in ComFlags.11, but
+   OpenPSK has no file menu to act on it, and its SWI 09h (DoExecute, listed as "Terminate/suspend
    application" in the kernel's SWI table) is the default handler, so no file
    can be started. The LCD keeps OpenPSK's own demo frame. Open gap.
-3. OpenPSK download, Pocket Dungeon: the game reports that no PocketStation is
-   in slot 1 and writes nothing. The same input sequence under the retail kernel
-   writes all 15 blocks. Which command the game rejects has not been isolated.
-4. OpenPSK download, Pocket Zero: the game asks for the PocketStation to be put
-   back on clock screen A/B and stays there. Which reply OpenPSK gets wrong has
-   not been isolated. Under the retail
-   kernel the same input sequence downloads an 11-block MCX0 file.
+3. OpenPSK download, Pocket Dungeon and Pocket Zero: both games send BU 59h
+   with dir_index FFFFh before downloading, to check that the device is on the
+   clock screen. OpenPSK did not answer 59h until #24. Without the answer,
+   Dungeon reports that slot 1 has no PocketStation, and Pocket Zero asks for
+   clock screen A/B. With #24 both download, and each card matches the retail
+   kernel's byte for byte.
 
 (a) The menu path was partly found, but the PocketStation transfer was not
 reached within the per-title budget.
