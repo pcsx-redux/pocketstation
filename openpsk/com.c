@@ -20,9 +20,10 @@
  *     device is undocked or the link errors); the caller then reads COM_DATA for the received byte.
  *
  * On top of the card protocol it serves the PDA-specific commands: the state reports 0x58 (version)
- * and 0x5A (dir_index / ComFlags / serial / date / time), and the FUNC execute handshake 0x5B/0x5C
- * that is the FF8 Chocobo World sync. Deferred to the next chunk (they need the application-FUNC
- * dispatch / file directory): 0x50, 0x59 and 0x5D-0x5F.
+ * and 0x5A (dir_index / ComFlags / serial / date / time), the start-file request 0x59, the download
+ * notification 0x5D, and the FUNC execute handshake 0x5B/0x5C that is the FF8 Chocobo World sync.
+ * Deferred to the next chunk (they need the application-FUNC dispatch / file directory): 0x50 and
+ * 0x5E-0x5F.
  */
 #include "hardware.h"
 #include "kernel_state.h"
@@ -271,6 +272,51 @@ static void func_exec_from_ps(void) {
     h(0x12u);                                           /* post-data (mode 0x12) */
 }
 
+/* Card command 0x59 - prepare file execution (psx-spx "BU Command 59h"). Length byte 0x06, then the
+ * PS sends the new dir_index (MSB, LSB) while the device answers with the current one, then four
+ * exec-parameter bytes (LSB first) answered with zero. A new dir_index of 0x0000..0x000F requests
+ * the GUI or a file: store it and the parameter the way SWI 8 does and raise the start-file request
+ * (ComFlags.11), which the GUI, not the kernel, acts on. Anything else (0x0010..0xFFFF) only reads
+ * the current dir_index back; 0xFFFE's destroy-RTC request is not implemented and acts like 0xFFFF.
+ *
+ * Games read the current dir_index this way to see whether the device sits in the GUI (0) before a
+ * download: Street Fighter Zero 3 sends 59 with FFFF and, with no answer, asks for the clock screen. */
+static void card_prepare_execute(void) {
+    unsigned cur = PSK_RAM16(PSK_CUR_DIR_INDEX);
+    if (com_exchange(0x06)) return;
+    if (com_exchange(cur >> 8)) return;
+    unsigned dir = com_rx() << 8;
+    if (com_exchange(cur & 0xFFu)) return;
+    dir |= com_rx();
+    unsigned par = 0;
+    for (int i = 0; i < 4; i++) {
+        if (com_exchange(0)) return;
+        par |= com_rx() << (8 * i);
+    }
+    if (dir <= 0x000Fu) {
+        PSK_RAM16(PSK_APP_BLOCK) = (unsigned short)dir;
+        PSK_RAM32(PSK_APP_ARG) = par;
+        psk_comflags_or(PSK_CF_APP_EXITED);         /* ComFlags.11: start-file request (psx-spx) */
+    }
+}
+
+/* Card command 0x5D - download notification (psx-spx "BU Command 5Dh"). Length byte 0x03, then three
+ * value bytes from the PS, MSB first (bits 16-23, the download flags 8-15, the duration 0-7), each
+ * answered with zero. Flags 00h set ComFlags.10, anything else clears it; then the PS-transfer
+ * callback (SetCallbacks slot 3), if one is registered, runs with r0 = the 24-bit value. */
+static void card_download_notify(void) {
+    if (com_exchange(0x03)) return;
+    unsigned val = 0;
+    for (int i = 0; i < 3; i++) {
+        if (com_exchange(0)) return;
+        val = (val << 8) | com_rx();
+    }
+    if (((val >> 8) & 0xFFu) == 0) psk_comflags_or(PSK_CF_FILE_TRANSFER);
+    else                           psk_comflags_clr(PSK_CF_FILE_TRANSFER);
+    unsigned cb = PSK_RAM32(PSK_CALLBACK_BASE + PSK_CB_PSXFER * 4u);
+    if (cb) ((void (*)(unsigned))cb)(val);
+}
+
 /* COM FIQ service body (called from fiq.S on INT bit 6). Runs one whole card command. Gated on
  * ComFlags.9 (communication possible) just like the retail engine - if the link is not enabled and
  * docked, do nothing. */
@@ -329,8 +375,13 @@ static void com_command(void) {
         if (cmd == 0x5B) func_exec_to_ps();
         else             func_exec_from_ps();
         psk_comflags_clr(PSK_CF_CMD_IN_PROGRESS);
+    } else if (cmd == 0x59 || cmd == 0x5D) {        /* start-file request / download notification */
+        psk_comflags_or(PSK_CF_CMD_IN_PROGRESS);
+        if (cmd == 0x59) card_prepare_execute();
+        else             card_download_notify();
+        psk_comflags_clr(PSK_CF_CMD_IN_PROGRESS);
     }
-    /* else: the remaining PDA commands (0x50, 0x59, 0x5D-0x5F) - next chunk. */
+    /* else: the remaining PDA commands (0x50, 0x5E, 0x5F) - next chunk. */
 }
 
 /* Enter card-link communication mode: initialize the COM hardware, unmask the COM FIQ, and set
