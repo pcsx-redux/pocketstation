@@ -262,6 +262,54 @@ bool fiqSpsrBanked() {
     return ok;
 }
 
+// Every mode keeps its own r13/r14 and SPSR, FIQ also its own r8-r12, and the other modes share
+// r8-r12 (User and System are one set). Write each, then revisit in another order.
+bool bankRoundTrip() {
+    Rig t;
+    struct M {
+        CPUModes mode;
+        const char* name;
+        bool spsr;
+        bool ownLow;  // owns r8-r12
+    };
+    const M modes[] = {{System, "User/System", false, false}, {FIQ, "FIQ", true, true},   {IRQ, "IRQ", true, false},
+                       {SVC, "SVC", true, false},             {ABT, "ABT", true, false}, {UND, "UND", true, false}};
+    const int revisit[] = {5, 3, 1, 4, 0, 2};  // UND, SVC, FIQ, ABT, User/System, IRQ
+    const u32 sharedLow = 0xA800;
+    t.mode(System);
+    for (int n = 8; n <= 12; n++) t.r(n) = sharedLow + n;
+    for (int k = 0; k < 6; k++) {
+        t.mode(modes[k].mode);
+        const u32 base = 0x1000 * (k + 1);
+        if (modes[k].ownLow) {
+            for (int n = 8; n <= 12; n++) t.r(n) = base + n;
+        }
+        t.r(13) = base + 13;
+        t.r(14) = base + 14;
+        if (modes[k].spsr) t.spsr().raw = base + 0x100;
+    }
+    bool ok = true;
+    char buf[64];
+    for (int k : revisit) {
+        const M& m = modes[k];
+        const u32 base = 0x1000 * (k + 1);
+        t.mode(m.mode);
+        for (int n = 8; n <= 12; n++) {
+            std::snprintf(buf, sizeof buf, "%s r%d", m.name, n);
+            ok &= expect(buf, t.r(n), (m.ownLow ? base : sharedLow) + n);
+        }
+        std::snprintf(buf, sizeof buf, "%s r13", m.name);
+        ok &= expect(buf, t.r(13), base + 13);
+        std::snprintf(buf, sizeof buf, "%s r14", m.name);
+        ok &= expect(buf, t.r(14), base + 14);
+        if (m.spsr) {
+            std::snprintf(buf, sizeof buf, "%s spsr", m.name);
+            ok &= expect(buf, t.spsr().raw, base + 0x100);
+        }
+    }
+    return ok;
+}
+
 }  // namespace
 
 int main() {
@@ -279,6 +327,7 @@ int main() {
     run("LDM^ without pc loads the user bank", ldmUserBank);
     run("LDM^ with pc returns via SPSR", ldmExceptionReturn);
     run("re-entering FIQ restores FIQ's SPSR", fiqSpsrBanked);
+    run("every mode keeps its own banked registers and SPSR", bankRoundTrip);
     std::printf("%d failing case(s)\n", failures);
     return failures ? 1 : 0;
 }
