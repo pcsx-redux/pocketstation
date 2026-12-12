@@ -340,76 +340,36 @@ void CPU::setMode (CPUModes mode) {
         }
     };
 
-    switch (cpsr.mode) { // store current regs
-        case FIQ:
-            r8_banks[1] = registers[8];
-            r9_banks[1] = registers[9];
-            r10_banks[1] = registers[10];
-            r11_banks[1] = registers[11];
-            r12_banks[1] = registers[12];
-            r13_banks[1] = registers[13];
-            r14_banks[1] = registers[14];
-            spsr_banks[0] = spsr;
-            break;
-
-        case User:
-        case System:
-            r8_banks[0] = registers[8];
-            r9_banks[0] = registers[9];
-            r10_banks[0] = registers[10];
-            r11_banks[0] = registers[11];
-            r12_banks[0] = registers[12];
-            r13_banks[0] = registers[13];
-            r14_banks[0] = registers[14];
-            break;
-        
-        default: {
-            auto index = modeToIndex((CPUModes) cpsr.mode);
-            r8_banks[0] = registers[8];
-            r9_banks[0] = registers[9];
-            r10_banks[0] = registers[10];
-            r11_banks[0] = registers[11];
-            r12_banks[0] = registers[12];
-            r13_banks[index] = registers[13];
-            r14_banks[index] = registers[14];
-            spsr_banks[index-1] = spsr;
+    // FIQ banks r8-r14 in slot 1; user/system use slot 0; other privileged modes only bank r13-r14
+    u32* const banks[7] = {r8_banks.data(), r9_banks.data(), r10_banks.data(), r11_banks.data(),
+                           r12_banks.data(), r13_banks.data(), r14_banks.data()};
+    auto bankSlot = [&](CPUModes m, int reg) -> int {
+        switch (m) {
+            case FIQ: return 1;
+            case User:
+            case System: return 0;
+            default: return reg >= 13 ? modeToIndex(m) : 0;
         }
+    };
+
+    for (int i = 0; i < 7; i++) { // store current regs
+        banks[i][bankSlot((CPUModes) cpsr.mode, i + 8)] = registers[i + 8];
+    }
+    switch (cpsr.mode) {
+        case FIQ: spsr_banks[0] = spsr; break;
+        case User:
+        case System: break;
+        default: spsr_banks[modeToIndex((CPUModes) cpsr.mode) - 1] = spsr;
     }
 
-    switch (mode) { // load new registers
-        case FIQ:
-            registers[8] = r8_banks[1];
-            registers[9] = r9_banks[1];
-            registers[10] = r10_banks[1];
-            registers[11] = r11_banks[1];
-            registers[12] = r12_banks[1];
-            registers[13] = r13_banks[1];
-            registers[14] = r14_banks[1];
-            spsr = spsr_banks[0];
-            break;
-
+    for (int i = 0; i < 7; i++) { // load new registers
+        registers[i + 8] = banks[i][bankSlot(mode, i + 8)];
+    }
+    switch (mode) {
+        case FIQ: spsr = spsr_banks[0]; break;
         case User:
-        case System:
-            registers[8] = r8_banks[0];
-            registers[9] = r9_banks[0];
-            registers[10] = r10_banks[0];
-            registers[11] = r11_banks[0];
-            registers[12] = r12_banks[0];
-            registers[13] = r13_banks[0];
-            registers[14] = r14_banks[0];
-            break;
-        
-        default: {
-            auto index = modeToIndex (mode);
-            registers[8] = r8_banks[0];
-            registers[9] = r9_banks[0];
-            registers[10] = r10_banks[0];
-            registers[11] = r11_banks[0];
-            registers[12] = r12_banks[0];
-            registers[13] = r13_banks[index];
-            registers[14] = r14_banks[index];
-            spsr = spsr_banks[index-1];
-        }
+        case System: break;
+        default: spsr = spsr_banks[modeToIndex(mode) - 1];
     }
 
     cpsr.mode = mode;

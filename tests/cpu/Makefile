@@ -13,7 +13,7 @@ build/core_%.o: $(CORE)/%.cc $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-build/misaligned_loads.o: misaligned_loads.cc $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
+build/misaligned_loads.o: misaligned_loads.cc rob.h $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -28,7 +28,7 @@ clean:
 
 .PHONY: all check clean
 
-build/hw_edge.o: hw_edge.cc $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
+build/hw_edge.o: hw_edge.cc rob.h $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
