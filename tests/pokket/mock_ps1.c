@@ -45,13 +45,11 @@ static uint8_t *read_file(const char *path, size_t *out_size) {
     return buf;
 }
 
-mock_ps1_t *mock_ps1_open(const char *bios_path, const char *card_path) {
-    mock_ps1_t *m;
+/* The part that all the open variants share: a core with the BIOS loaded. */
+static psemu_t *create_with_bios(const char *bios_path) {
     psemu_t *ps;
     uint8_t *bios;
     size_t bios_size = 0;
-    unsigned i;
-    int enabled = 0;
 
     bios = read_file(bios_path, &bios_size);
     if (!bios) {
@@ -68,24 +66,17 @@ mock_ps1_t *mock_ps1_open(const char *bios_path, const char *card_path) {
         return NULL;
     }
     free(bios);
-    psemu_reset(ps);
+    return ps;
+}
 
-    if (card_path) {
-        size_t card_size = 0;
-        uint8_t *card = read_file(card_path, &card_size);
-        if (!card) {
-            psemu_destroy(ps);
-            return NULL;
-        }
-        if (psemu_load_content(ps, card, card_size) != PSEMU_OK) {
-            free(card);
-            psemu_destroy(ps);
-            return NULL;
-        }
-        free(card);
-    }
+/* The part that all the open variants share at the end: run boot_frames, dock, wait for the
+   kernel to enable communication, and wrap the core. This takes the ownership of ps. */
+static mock_ps1_t *dock_and_wrap(psemu_t *ps, unsigned boot_frames) {
+    mock_ps1_t *m;
+    unsigned i;
+    int enabled = 0;
 
-    for (i = 0; i < BOOT_FRAMES; i++) {
+    for (i = 0; i < boot_frames; i++) {
         psemu_run(ps, FRAME_CYCLES);
     }
 
@@ -116,86 +107,55 @@ mock_ps1_t *mock_ps1_open(const char *bios_path, const char *card_path) {
     return m;
 }
 
+mock_ps1_t *mock_ps1_open(const char *bios_path, const char *card_path) {
+    psemu_t *ps = create_with_bios(bios_path);
+
+    if (!ps) {
+        return NULL;
+    }
+    psemu_reset(ps);
+
+    if (card_path) {
+        size_t card_size = 0;
+        uint8_t *card = read_file(card_path, &card_size);
+        if (!card) {
+            psemu_destroy(ps);
+            return NULL;
+        }
+        if (psemu_load_content(ps, card, card_size) != PSEMU_OK) {
+            free(card);
+            psemu_destroy(ps);
+            return NULL;
+        }
+        free(card);
+    }
+
+    return dock_and_wrap(ps, BOOT_FRAMES);
+}
+
 mock_ps1_t *mock_ps1_open_from_flash(const char *bios_path,
                                       const uint8_t *flash_data, size_t flash_size) {
-    mock_ps1_t *m;
-    psemu_t *ps;
-    uint8_t *bios;
-    size_t bios_size = 0;
-    unsigned i;
-    int enabled = 0;
+    psemu_t *ps = create_with_bios(bios_path);
 
-    bios = read_file(bios_path, &bios_size);
-    if (!bios) {
-        return NULL;
-    }
-    ps = psemu_create();
     if (!ps) {
-        free(bios);
         return NULL;
     }
-    if (psemu_load_bios(ps, bios, bios_size) != PSEMU_OK) {
-        free(bios);
-        psemu_destroy(ps);
-        return NULL;
-    }
-    free(bios);
     if (psemu_load_flash_image(ps, flash_data, flash_size) != PSEMU_OK) {
         psemu_destroy(ps);
         return NULL;
     }
     psemu_reset(ps);
-    for (i = 0; i < BOOT_FRAMES; i++) {
-        psemu_run(ps, FRAME_CYCLES);
-    }
-    psemu_com_set_docked(ps, 1);
-    for (i = 0; i < DOCK_FRAMES; i++) {
-        psemu_run(ps, FRAME_CYCLES);
-        if (psemu_com_is_enabled(ps)) {
-            enabled = 1;
-            break;
-        }
-    }
-    if (!enabled) {
-        psemu_destroy(ps);
-        return NULL;
-    }
-    m = (mock_ps1_t *)malloc(sizeof(mock_ps1_t));
-    if (!m) {
-        psemu_destroy(ps);
-        return NULL;
-    }
-    m->ps = ps;
-    m->timeout_cycles = PSEMU_COM_DEFAULT_TIMEOUT_CYCLES;
-    m->settle_frames = 8u;
-    return m;
+    return dock_and_wrap(ps, BOOT_FRAMES);
 }
 
 mock_ps1_t *mock_ps1_open_from_state(const char *bios_path,
                                       const uint8_t *flash_data, size_t flash_size,
                                       const void *state_data, size_t state_size) {
-    mock_ps1_t *m;
-    psemu_t *ps;
-    uint8_t *bios;
-    size_t bios_size = 0;
-    unsigned i;
-    int enabled = 0;
+    psemu_t *ps = create_with_bios(bios_path);
 
-    bios = read_file(bios_path, &bios_size);
-    if (!bios) {
-        return NULL;
-    }
-    ps = psemu_create();
     if (!ps) {
-        free(bios);
         return NULL;
     }
-    if (psemu_load_bios(ps, bios, bios_size) != PSEMU_OK) {
-        free(bios);
-        psemu_destroy(ps);
-        return NULL;
-    }
-    free(bios);
     if (psemu_load_flash_image(ps, flash_data, flash_size) != PSEMU_OK) {
         psemu_destroy(ps);
         return NULL;
@@ -204,27 +164,7 @@ mock_ps1_t *mock_ps1_open_from_state(const char *bios_path,
         psemu_destroy(ps);
         return NULL;
     }
-    psemu_com_set_docked(ps, 1);
-    for (i = 0; i < DOCK_FRAMES; i++) {
-        psemu_run(ps, FRAME_CYCLES);
-        if (psemu_com_is_enabled(ps)) {
-            enabled = 1;
-            break;
-        }
-    }
-    if (!enabled) {
-        psemu_destroy(ps);
-        return NULL;
-    }
-    m = (mock_ps1_t *)malloc(sizeof(mock_ps1_t));
-    if (!m) {
-        psemu_destroy(ps);
-        return NULL;
-    }
-    m->ps = ps;
-    m->timeout_cycles = PSEMU_COM_DEFAULT_TIMEOUT_CYCLES;
-    m->settle_frames = 8u;
-    return m;
+    return dock_and_wrap(ps, 0u);
 }
 
 void mock_ps1_close(mock_ps1_t *m) {
