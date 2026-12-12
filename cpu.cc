@@ -385,7 +385,7 @@ void CPU::setMode (CPUModes mode) {
             registers[12] = r12_banks[1];
             registers[13] = r13_banks[1];
             registers[14] = r14_banks[1];
-            spsr_banks[0] = spsr;
+            spsr = spsr_banks[0];
             break;
 
         case User:
