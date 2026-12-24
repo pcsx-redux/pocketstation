@@ -254,18 +254,7 @@ constexpr InstructionCallback Thumb_getInstructionHandler() {
     else return &CPU::handleUndefined;
 }
 
-void populateARMTable() {
-    // Four 1024-entry folds: a single 4096-entry fold exceeds the
-    // 2048 expression nesting limit of the emscripten build.
-    auto fill = [&](auto i) { ARM_LUT[i] = ARM_getInstructionHandler<i>(); };
-    Helpers::static_for<std::size_t, 0, 1024>(fill);
-    Helpers::static_for<std::size_t, 1024, 2048>(fill);
-    Helpers::static_for<std::size_t, 2048, 3072>(fill);
-    Helpers::static_for<std::size_t, 3072, 4096>(fill);
-}
-
-void populateThumbTable() {
-    Helpers::static_for<std::size_t, 0, 256>([&](auto i) {
-        Thumb_LUT[i] = Thumb_getInstructionHandler<i>();
-    });
-}
+// In cpu.cc: compiling these compiles every instruction handler, which takes minutes with some compilers, so they have
+// to stay out of the header.
+void populateARMTable();
+void populateThumbTable();
