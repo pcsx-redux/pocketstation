@@ -1,6 +1,30 @@
 #include "cpu.h"
 #include "io.h"
 
+void CPU::populateARMTable() {
+    // Four 1024-entry folds: a single 4096-entry fold exceeds the
+    // 2048 expression nesting limit of the emscripten build.
+    auto fill = [&](auto i) { ARM_LUT[i] = ARM_getInstructionHandler<i>(); };
+    Helpers::static_for<std::size_t, 0, 1024>(fill);
+    Helpers::static_for<std::size_t, 1024, 2048>(fill);
+    Helpers::static_for<std::size_t, 2048, 3072>(fill);
+    Helpers::static_for<std::size_t, 3072, 4096>(fill);
+}
+
+void CPU::populateThumbTable() {
+    Helpers::static_for<std::size_t, 0, 256>([&](auto i) {
+        Thumb_LUT[i] = Thumb_getInstructionHandler<i>();
+    });
+}
+
+CPU::CPU(Bus& bus) : bus(bus) {
+    // initialize the instruction LUTs
+    populateARMTable();
+    populateThumbTable();
+    bus.readTable.resize(0x200000, 0);
+    bus.writeTable.resize(0x200000, 0);
+}
+
 void CPU::write8 (u32 addr, u8 val) {
     cycles += dataCycles(addr);
     const auto page = addr >> 11;

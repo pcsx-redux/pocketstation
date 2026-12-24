@@ -243,13 +243,7 @@ public:
         refillPipeline();
     }
 
-    CPU(Bus& bus) : bus(bus) {
-        // initialize the instruction LUTs
-        populateARMTable();
-        populateThumbTable();
-        bus.readTable.resize(0x200000, 0);
-        bus.writeTable.resize(0x200000, 0);
-    }
+    CPU(Bus& bus);
 
     // Register file for savestates: the live registers, CPSR/SPSR, every banked copy, the
     // instruction count, and whether F_CTRL=3 has mapped WRAM over the BIOS at address 0. Load
