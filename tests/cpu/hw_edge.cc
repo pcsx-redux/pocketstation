@@ -1,13 +1,11 @@
 // Red tests for hardware behaviours measured by mentalfoundry/Pokket pk_timing_bench (VERIFICATION.md, MIT); written independently.
 //   make -C tests/cpu check-hw-edge   (cases the core does not model yet run as expected failures)
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cstdio>
 #include <cstring>
 
+#include "../../io.h"
 #include "cpu.h"
-#include "io.h"
+#include "isolate.h"
 #include "lcd.h"
 #include "rob.h"
 
@@ -64,16 +62,7 @@ bool expect(const char* what, u32 got, u32 want) {
 // failure prints XFAIL and does not count; if it passes it prints XPASS and counts, so the
 // marker is removed once the core models the case.
 void run(const char* name, bool (*fn)(), bool expectFail = false) {
-    std::fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        const bool ok = fn();
-        std::fflush(stdout);
-        _exit(ok ? 0 : 1);
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    const bool pass = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    const bool pass = passesIsolated(fn);
     const char* verdict = expectFail ? (pass ? "XPASS" : "XFAIL") : (pass ? "PASS" : "FAIL");
     std::printf("%s %s\n", verdict, name);
     if (pass == expectFail) failures++;
@@ -312,7 +301,8 @@ bool bankRoundTrip() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    runIsolatedChild(argc, argv);
     run("CLK_STOP runs ~3 cycles after the store", clkStopDelay);
     run("ARM BX keeps bit 1 of a misaligned target", bxKeepsBit1);
     run("LDM with empty rlist does not panic", emptyList, true);

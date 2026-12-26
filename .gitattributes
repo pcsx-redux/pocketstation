@@ -1,0 +1,2 @@
+# cmd.exe can miss a label in a script with Unix line endings.
+*.cmd text eol=crlf

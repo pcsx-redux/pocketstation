@@ -1,5 +1,6 @@
 /* Runs the cases of bu_test.c (copied unmodified from mentalfoundry/Pokket, MIT) against this core,
    one case at a time, in the order of that file's own main(). */
+#define PSEMU_TESTDATA_DIR "testdata"
 #define main pokket_bu_test_original_main
 #include "bu_test.c"
 #undef main

@@ -1,0 +1,17 @@
+# Build outputs
+build/
+*.o
+*.obj
+*.elf
+*.bin
+*.exe
+*.pdb
+*.ilk
+
+# Editors
+.vs/
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

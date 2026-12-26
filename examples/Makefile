@@ -3,13 +3,13 @@
 #   make -C examples check     run each example headless on the core and check what it does
 # Needs an arm-none-eabi toolchain and a host C++ compiler.
 
-PREFIX   ?= arm-none-eabi
-CC        = $(PREFIX)-gcc
-OBJCOPY   = $(PREFIX)-objcopy
-CXX      ?= g++
+CORE     := ..
+HOSTDIR  := build/host
+include $(CORE)/mk/host.mk
+include $(CORE)/mk/arm.mk
 
 ARCHFLAGS = -march=armv4t -marm
-CFLAGS    = $(ARCHFLAGS) -ffreestanding -nostdlib -fno-builtin -Os -Wall -Wextra -std=c11 \
+ARMFLAGS  = $(ARCHFLAGS) -ffreestanding -nostdlib -fno-builtin -Os -Wall -Wextra -std=c11 \
             -fomit-frame-pointer -I../openpsk -Icommon
 LDFLAGS   = $(ARCHFLAGS) -nostdlib -Wl,--build-id=none
 
@@ -23,41 +23,46 @@ NAME_exchange = BAPSKXP00003
 
 all: $(foreach e,$(EXAMPLES),$(B)/$(e).bin $(B)/$(e).mcd) $(B)/launcher.bin
 
+SUBDIRS = $(B)/common $(B)/openpsk $(B)/launcher $(EXAMPLES:%=$(B)/%)
+
+$(B) $(SUBDIRS):
+	$(call makedir,$@)
+
+$(SUBDIRS) $(HOSTDIR): | $(B)
+
 # ---- examples -------------------------------------------------------------------------------------
 
 COMMON_OBJS = $(B)/common/crt0.o $(B)/common/psk_header.o
 COMMON_DEPS = common/psk_app.h ../openpsk/hardware.h
 
-$(B)/common/crt0.o: common/crt0.S
-	@mkdir -p $(@D)
-	$(CC) $(ARCHFLAGS) -c $< -o $@
+$(B)/common/crt0.o: common/crt0.S | $(B)/common
+	$(ARM_CC) $(ARCHFLAGS) -c $< -o $@
 
-$(B)/common/%.o: common/%.c $(COMMON_DEPS)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/common/%.o: common/%.c $(COMMON_DEPS) | $(B)/common
+	$(ARM_CC) $(ARMFLAGS) -c $< -o $@
 
 define example_rule
-$(B)/$(1)/main.o: $(1)/$(1).c $(COMMON_DEPS)
-	@mkdir -p $$(@D)
-	$$(CC) $$(CFLAGS) -c $$< -o $$@
+$(B)/$(1)/main.o: $(1)/$(1).c $(COMMON_DEPS) | $(B)/$(1)
+	$$(ARM_CC) $$(ARMFLAGS) -c $$< -o $$@
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call example_rule,$(e))))
 
 $(B)/%.elf: $(B)/%/main.o $(COMMON_OBJS) common/app.ld
-	$(CC) $(LDFLAGS) -T common/app.ld $(COMMON_OBJS) $< -o $@
+	$(ARM_CC) $(LDFLAGS) -T common/app.ld $(COMMON_OBJS) $< -o $@
 
-# One memory card block: the raw file, padded to 8 KiB.
+# One memory card block: the raw file, padded to 8 KiB. app.ld's FLASH region is that long, so a
+# larger application does not link.
 $(B)/%.bin: $(B)/%.elf
-	$(OBJCOPY) -O binary $< $@
-	@test $$(stat -c%s $@) -le 8192 || { echo "$@: larger than one block"; rm -f $@; exit 1; }
-	truncate -s 8192 $@
+	$(ARM_OBJCOPY) -O binary --gap-fill 0 --pad-to 0x02002000 $< $@
 
-$(B)/%.mcd: $(B)/%.bin $(B)/mkmcd
-	$(B)/mkmcd $@ $(NAME_$*) $<
+$(B)/%.mcd: $(B)/%.bin $(B)/mkmcd$(EXE)
+	$(call run,$(B)/mkmcd) $@ $(NAME_$*) $<
 
-$(B)/mkmcd: tools/mkmcd.cc
-	@mkdir -p $(@D)
-	$(CXX) -O2 -std=c++20 -o $@ $<
+$(HOSTDIR)/mkmcd$(O): tools/mkmcd.cc | $(HOSTDIR)
+	$(compile_cxx)
+
+$(B)/mkmcd$(EXE): $(HOSTDIR)/mkmcd$(O)
+	$(link)
 
 # ---- test launcher: OpenPSK's objects with an application loader as main ------------------------
 
@@ -66,54 +71,37 @@ OPENPSK_C   = swi_handlers syscalls com
 LAUNCHER_OBJS = $(foreach o,$(OPENPSK_ASM) $(OPENPSK_C),$(B)/openpsk/$(o).o) \
                 $(B)/launcher/launcher.o $(B)/launcher/launch.o
 
-$(B)/openpsk/%.o: ../openpsk/%.S
-	@mkdir -p $(@D)
-	$(CC) $(ARCHFLAGS) -c $< -o $@
+$(B)/openpsk/%.o: ../openpsk/%.S | $(B)/openpsk
+	$(ARM_CC) $(ARCHFLAGS) -c $< -o $@
 
-$(B)/openpsk/%.o: ../openpsk/%.c $(wildcard ../openpsk/*.h)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/openpsk/%.o: ../openpsk/%.c $(wildcard ../openpsk/*.h) | $(B)/openpsk
+	$(ARM_CC) $(ARMFLAGS) -c $< -o $@
 
-$(B)/launcher/launcher.o: launcher/launcher.c $(wildcard ../openpsk/*.h)
-	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -c $< -o $@
+$(B)/launcher/launcher.o: launcher/launcher.c $(wildcard ../openpsk/*.h) | $(B)/launcher
+	$(ARM_CC) $(ARMFLAGS) -c $< -o $@
 
-$(B)/launcher/launch.o: launcher/launch.S
-	@mkdir -p $(@D)
-	$(CC) $(ARCHFLAGS) -c $< -o $@
+$(B)/launcher/launch.o: launcher/launch.S | $(B)/launcher
+	$(ARM_CC) $(ARCHFLAGS) -c $< -o $@
 
 $(B)/launcher.elf: $(LAUNCHER_OBJS) ../openpsk/openpsk.ld
-	$(CC) $(LDFLAGS) -T ../openpsk/openpsk.ld $(LAUNCHER_OBJS) -o $@
+	$(ARM_CC) $(LDFLAGS) -T ../openpsk/openpsk.ld $(LAUNCHER_OBJS) -o $@
 
 $(B)/launcher.bin: $(B)/launcher.elf
-	$(OBJCOPY) -O binary $< $@
-	@test $$(stat -c%s $@) -le 16384 || { echo "$@: larger than the 16 KiB ROM"; rm -f $@; exit 1; }
-	truncate -s 16384 $@
+	$(ARM_OBJCOPY) -O binary --gap-fill 0 --pad-to 0x04004000 $< $@
 
 # ---- headless checks ------------------------------------------------------------------------------
 
-CORE       := ..
-CORE_SRCS  := $(wildcard $(CORE)/*.cc)
-CORE_OBJS  := $(patsubst $(CORE)/%.cc,$(B)/host/core_%.o,$(CORE_SRCS))
-CORE_DEPS  := $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
-HOSTFLAGS  := -O2 -std=c++20 -I$(CORE)
+$(HOSTDIR)/check$(O): check/check.cc $(CORE_DEPS) | $(HOSTDIR)
+	$(compile_cxx)
 
-$(B)/host/core_%.o: $(CORE)/%.cc $(CORE_DEPS)
-	@mkdir -p $(@D)
-	$(CXX) $(HOSTFLAGS) -c $< -o $@
-
-$(B)/host/check.o: check/check.cc $(CORE_DEPS)
-	@mkdir -p $(@D)
-	$(CXX) $(HOSTFLAGS) -c $< -o $@
-
-$(B)/check: $(B)/host/check.o $(CORE_OBJS)
-	$(CXX) -o $@ $^
+$(B)/check$(EXE): $(HOSTDIR)/check$(O) $(CORE_OBJS)
+	$(link)
 
 check: $(foreach e,$(EXAMPLES),check-$(e))
 
 define check_rule
-check-$(1): $(B)/check $(B)/launcher.bin $(B)/$(1).mcd
-	$(B)/check $(1) $(B)/launcher.bin $(B)/$(1).mcd
+check-$(1): $(B)/check$(EXE) $(B)/launcher.bin $(B)/$(1).mcd
+	$$(call run,$(B)/check) $(1) $(B)/launcher.bin $(B)/$(1).mcd
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call check_rule,$(e))))
 
@@ -131,15 +119,12 @@ STEPS_exchange = $(MENU_STEPS) dock w1
 check-retail: $(foreach e,$(EXAMPLES),check-retail-$(e))
 
 define retail_rule
-check-retail-$(1): $(B)/check $(B)/$(1).mcd
-	@test -n "$$(KERNEL)" || { echo "set KERNEL=/path/to/kernel.bin"; exit 2; }
-	rm -rf $$(FRAMES)/$(1) && mkdir -p $$(FRAMES)/$(1)
-	$(B)/check $(1) $$(KERNEL) $(B)/$(1).mcd --frames $$(FRAMES)/$(1) $$(STEPS_$(1))
+check-retail-$(1): $(B)/check$(EXE) $(B)/$(1).mcd
+	$$(if $$(KERNEL),,$$(error set KERNEL=/path/to/kernel.bin))
+	$$(call rmtree,$$(FRAMES)/$(1))
+	$$(call makedir,$$(FRAMES)/$(1))
+	$$(call run,$(B)/check) $(1) $$(KERNEL) $(B)/$(1).mcd --frames $$(FRAMES)/$(1) $$(STEPS_$(1))
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call retail_rule,$(e))))
 
-clean:
-	rm -rf $(B)
-
-.PHONY: all check check-retail clean $(foreach e,$(EXAMPLES),check-$(e) check-retail-$(e))
-.SECONDARY:
+.PHONY: check-retail $(foreach e,$(EXAMPLES),check-$(e) check-retail-$(e))

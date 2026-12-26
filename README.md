@@ -34,11 +34,111 @@ What changed since the donation:
 - `lcd.{h,cc}` - 32x32 1bpp framebuffer.
 - `io.h`, `timer.h`, `types.h` - register map, timers, helpers.
 - `openpsk/` - OpenPSK, a minimal open-source kernel that can stand in for the
-  retail `kernel.bin`, the way OpenBIOS stands in for the PS1 BIOS. Build it
-  with `make -C openpsk` and an `arm-none-eabi` toolchain.
+  retail `kernel.bin`, the way OpenBIOS stands in for the PS1 BIOS.
   `tests/openpsk/` checks its flash-write SWIs against the retail behaviour.
 - `examples/` - small PocketStation applications (LCD, buttons, card exchange with
   a PS1), each a memory card file, with headless checks: `make -C examples check`.
+
+- `mk/` - what the Makefiles share, including how they find the compilers on Windows.
+
+## Building
+
+PCSX-Redux builds the core itself. What follows builds the OpenPSK kernel, the
+examples and the tests, on their own.
+
+It takes GNU make, a C++20 compiler for the host, and a gcc targeting
+`arm-none-eabi` for the code which runs on the PocketStation. No C library is
+needed on the Arm side.
+
+### Linux
+
+Debian derivatives:
+
+```bash
+sudo apt-get install -y build-essential git gcc-arm-none-eabi
+```
+
+Arch derivatives:
+
+```bash
+sudo pacman -S --needed base-devel git arm-none-eabi-gcc
+```
+
+### MacOS
+
+With the Xcode command line tools installed, using [Homebrew](https://brew.sh/):
+
+```bash
+brew install arm-none-eabi-gcc
+```
+
+### Windows
+
+Everything runs from a regular Command Prompt or PowerShell window. No Unix
+tools are involved, and there is no need for a Visual Studio developer prompt:
+the Makefiles find the latest installed Visual Studio by themselves.
+
+- Visual Studio, or its Build Tools, with the "Desktop development with C++"
+  workload.
+- git and GNU make:
+
+```cmd
+winget install Git.Git ezwinports.make
+```
+
+- [Arm's toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads),
+  the `arm-none-eabi` one. Its installer needs an administrator prompt:
+
+```cmd
+winget install Arm.GnuArmEmbeddedToolchain
+```
+
+The current installer does not add the compiler to `PATH`. The Makefiles look
+for it in `C:\Program Files\Arm` as well, so this is fine. If it is installed
+somewhere else, add its `bin` folder to `PATH`.
+
+Open a new prompt after installing any of these.
+
+### Getting the code and building the kernel
+
+```bash
+git clone https://github.com/pcsx-redux/pocketstation.git
+cd pocketstation
+make -C openpsk
+```
+
+This creates `openpsk/openpsk.bin`, the 16 KiB kernel image.
+
+### Running the tests
+
+The commands are the same on all systems, and each one builds what it needs
+first. Adding `-j8` or so makes that quicker.
+
+| Command | What it checks | A pass ends with |
+|---|---|---|
+| `make -C tests/cpu check` | misaligned loads | `0 failing case(s)` |
+| `make -C tests/cpu check-hw-edge` | CPU and interrupt edge cases, one of them an expected failure (`XFAIL`) | `0 failing case(s)` |
+| `make -C tests/openpsk check` | OpenPSK's flash-write SWIs and card commands | `ALL PASSED`, once per program |
+| `make -C tests/savestate check` | the savestate round trip | `0 failing check(s)` |
+| `make -C examples check` | the examples, on the core | `0 failing check(s)`, once per example |
+
+A failure makes `make` stop with an error.
+
+`make -C tests/pokket check PSEMU_TEST_BIOS=/path/to/kernel.bin` needs a dump of
+the retail kernel. It runs with OpenPSK too, by giving it `../../openpsk/openpsk.bin`,
+but then three of its cases fail: its last line is
+`SUMMARY bu_test pass=11 fail=3 not-portable=4`.
+
+`make clean`, with the same `-C`, removes what was built in that directory.
+
+### Options
+
+- `CXX=clang++` picks another host compiler. `tests/pokket` has C code too, and
+  uses `CC` for it.
+- `PREFIX=arm-none-eabi` is the start of the Arm tools' names. It can include a
+  path, with forward slashes and no spaces.
+- `KERNEL=/path/to/kernel.bin` runs `tests/openpsk` or `tests/savestate` on
+  another kernel.
 
 ## License
 

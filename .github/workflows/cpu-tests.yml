@@ -49,3 +49,75 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
       - name: Build the examples and check them on the core
         run: make -C examples check -j"$(nproc)"
+  windows:
+    runs-on: windows-2025
+    env:
+      ARM_URL: https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/16.2.rel1/arm-gnu-toolchain-16.2.rel1-mingw-w64-x86_64-arm-none-eabi.msi
+      ARM_SHA256: 8BD91F0B026C8E6AAD6FE83C2E8D1BF08ADA87855AFA0ECFC3D9D31016BC7017
+      ARM_BIN: C:\Program Files\Arm\GNU Toolchain mingw-w64-x86_64-arm-none-eabi\16.2 rel1\bin
+      # What a machine with make, git and Visual Studio has, without the Unix tools of the runner's
+      # own PATH: no sh, no g++. The Arm compiler is left out, as its installer leaves it.
+      PLAIN_PATH: C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0;C:\ProgramData\chocolatey\lib\make\tools\install\bin;C:\Program Files\Git\cmd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install make and the ARM toolchain
+        shell: pwsh
+        run: |
+          choco install make --version=4.4.1 -y --no-progress
+          curl.exe -sSfL --retry 3 -o "$env:RUNNER_TEMP\arm.msi" $env:ARM_URL
+          if ((Get-FileHash "$env:RUNNER_TEMP\arm.msi").Hash -ne $env:ARM_SHA256) { throw 'wrong hash' }
+          $p = Start-Process msiexec -Wait -PassThru -ArgumentList '/i', "$env:RUNNER_TEMP\arm.msi", '/qn', 'EULA=1'
+          if ($p.ExitCode) { throw "msiexec: $($p.ExitCode)" }
+          if (!(Test-Path "$env:ARM_BIN\arm-none-eabi-gcc.exe")) { throw 'the toolchain is not where it was expected' }
+      - name: Build and run everything from cmd
+        shell: cmd
+        run: |
+          set "PATH=%PLAIN_PATH%"
+          for %%t in (g++ gcc cl sh truncate stat rm test arm-none-eabi-gcc) do where /q %%t && (echo %%t is on PATH & exit /b 1)
+          make -C openpsk || exit /b 1
+          certutil -hashfile openpsk\openpsk.bin SHA256
+          make -C tests/cpu check check-hw-edge -j4 || exit /b 1
+          make -C tests/openpsk check -j4 || exit /b 1
+          make -C tests/savestate check -j4 || exit /b 1
+          make -C tests/timing_bench -j4 || exit /b 1
+          make -C examples check -j4 || exit /b 1
+          make -C tests/pokket -j4 || exit /b 1
+          rem OpenPSK does not pass three of these cases, so this check fails, with these counts.
+          make -C tests/pokket check PSEMU_TEST_BIOS=../../openpsk/openpsk.bin > "%RUNNER_TEMP%\pokket.log" 2>&1
+          type "%RUNNER_TEMP%\pokket.log"
+          findstr /c:"SUMMARY bu_test pass=11 fail=3 not-portable=4" "%RUNNER_TEMP%\pokket.log" || exit /b 1
+      - name: Nothing left behind
+        shell: pwsh
+        run: |
+          # git status does not show an empty directory, git clean does.
+          $left = @(git status --porcelain) + @(git clean -nd)
+          if ($left) { $left; throw 'untracked files after the build' }
+          $env:PATH = $env:PLAIN_PATH
+          foreach ($dir in 'openpsk', 'examples', 'tests/cpu', 'tests/openpsk', 'tests/savestate', 'tests/timing_bench', 'tests/pokket') {
+            make -C $dir clean
+            if ($LASTEXITCODE) { throw "clean failed in $dir" }
+          }
+          $left = @(git clean -xnd)
+          if ($left) { $left; throw 'files left after clean' }
+      - name: Build and run everything from PowerShell
+        shell: powershell
+        run: |
+          # This time with the ARM toolchain on PATH.
+          $env:PATH = "$env:PLAIN_PATH;$env:ARM_BIN"
+          foreach ($tool in 'g++', 'gcc', 'cl', 'sh', 'truncate', 'stat', 'rm', 'test') {
+            if (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue) { throw "$tool is on PATH" }
+          }
+          function Build { make @args; if ($LASTEXITCODE) { throw "make $args failed" } }
+          Build -C openpsk
+          Build -C tests/cpu check check-hw-edge -j4
+          Build -C tests/openpsk check -j4
+          Build -C tests/savestate check -j4
+          Build -C tests/timing_bench -j4
+          Build -C examples check -j4
+          Build -C tests/pokket -j4
+          $log = make -C tests/pokket check PSEMU_TEST_BIOS=../../openpsk/openpsk.bin
+          $log
+          if ($log -notcontains 'SUMMARY bu_test pass=11 fail=3 not-portable=4') { throw 'unexpected counts' }
+          exit 0

@@ -6,12 +6,13 @@
 # Kept out of the host Redux build by EXTENSION: this tree uses .c/.S only, and the host Makefile
 # discovers sources via rwildcard(src/,*.cc). Build standalone with `make -C openpsk`.
 
-PREFIX  ?= arm-none-eabi
-CC       = $(PREFIX)-gcc
-OBJCOPY  = $(PREFIX)-objcopy
+include ../mk/arm.mk
+
+CC       = $(ARM_CC)
+OBJCOPY  = $(ARM_OBJCOPY)
 
 TARGET   = openpsk
-ROMSIZE  = 16384
+ROMEND   = 0x04004000
 
 ARCHFLAGS = -march=armv4t -marm
 CFLAGS    = $(ARCHFLAGS) -ffreestanding -nostdlib -fno-builtin -Os -Wall -Wextra -std=c11 \
@@ -49,13 +50,12 @@ main.o: main.c hardware.h swi.h com.h
 $(TARGET).elf: $(OBJS) openpsk.ld
 	$(CC) $(LDFLAGS) $(OBJS) -o $@
 
-# Raw binary, padded/truncated to exactly 16 KiB (the PocketStation kernel ROM size).
+# Raw binary, padded to exactly 16 KiB (the PocketStation kernel ROM size). openpsk.ld's ROM region
+# is that long, so a larger kernel does not link.
 $(TARGET).bin: $(TARGET).elf
-	$(OBJCOPY) -O binary $< $@
-	truncate -s $(ROMSIZE) $@
-	@echo "openpsk.bin: $$(stat -c%s $@) bytes (ROM = $(ROMSIZE))"
+	$(OBJCOPY) -O binary --gap-fill 0 --pad-to $(ROMEND) $< $@
 
 clean:
-	rm -f $(OBJS) $(TARGET).elf $(TARGET).bin
+	$(call rmfiles,$(OBJS) $(TARGET).elf $(TARGET).bin)
 
 .PHONY: all clean
