@@ -1,49 +1,32 @@
 # Flash-write SWIs (03h/10h) and card commands 59h/5Dh on OpenPSK (or KERNEL=path/to/kernel.bin).
 #   make -C tests/openpsk check
-CXX ?= g++
-PREFIX ?= arm-none-eabi
-CORE := ../..
-CORE_SRCS := $(wildcard $(CORE)/*.cc)
-CORE_OBJS := $(patsubst $(CORE)/%.cc,build/core_%.o,$(CORE_SRCS))
-CXXFLAGS ?= -O2
-CXXFLAGS += -std=c++20 -I$(CORE)
-KERNEL ?= $(CORE)/openpsk/openpsk.bin
+#
+# To add a test program: write <name>.cc here, taking the kernel's path as its first argument, and
+# add <name> to PROGRAMS. `check` then builds it and runs it with $(KERNEL). It fails the check by
+# returning non-zero. If it needs more arguments, set them in ARGS_<name>.
+CORE     := ../..
+PROGRAMS := flash_swi card_cmd
+KERNEL   ?= $(CORE)/openpsk/openpsk.bin
 
-all: build/flash_swi build/stub.bin build/card_cmd
+ARGS_flash_swi := build/stub.bin
 
-build/core_%.o: $(CORE)/%.cc $(wildcard $(CORE)/*.h $(CORE)/cpu/*.inl $(CORE)/cpu/*/*.inl)
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+include $(CORE)/mk/host.mk
+include $(CORE)/mk/arm.mk
 
-build/flash_swi.o: flash_swi.cc $(wildcard $(CORE)/*.h)
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+all: $(PROGRAMS:%=build/%$(EXE)) build/stub.bin
 
-build/flash_swi: build/flash_swi.o $(CORE_OBJS)
-	$(CXX) -o $@ $^
-
-build/card_cmd.o: card_cmd.cc $(wildcard $(CORE)/*.h)
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -c $< -o $@
-
-build/card_cmd: build/card_cmd.o $(CORE_OBJS)
-	$(CXX) -o $@ $^
-
-build/stub.bin: stub.S
-	@mkdir -p build
-	$(PREFIX)-gcc -march=armv4t -marm -nostdlib -Wl,-Ttext=0x480 -Wl,--build-id=none stub.S -o build/stub.elf
-	$(PREFIX)-objcopy -O binary build/stub.elf $@
+build/stub.bin: stub.S | build
+	$(ARM_CC) -march=armv4t -marm -nostdlib -Wl,-Ttext=0x480 -Wl,--build-id=none stub.S -o build/stub.elf
+	$(ARM_OBJCOPY) -O binary build/stub.elf $@
 
 # FORCE: rebuild OpenPSK every run, so a check never grades a stale kernel image.
 $(CORE)/openpsk/openpsk.bin: FORCE
 	$(MAKE) -C $(CORE)/openpsk
 
-check: build/flash_swi build/card_cmd build/stub.bin $(KERNEL)
-	./build/flash_swi $(KERNEL) build/stub.bin
-	./build/card_cmd $(KERNEL)
+check: $(PROGRAMS:%=check-%)
 
-clean:
-	rm -rf build
+$(PROGRAMS:%=check-%): check-%: build/%$(EXE) build/stub.bin $(KERNEL)
+	$(call run,build/$*) $(KERNEL) $(ARGS_$*)
 
 FORCE:
-.PHONY: all check clean FORCE
+.PHONY: FORCE $(PROGRAMS:%=check-%)

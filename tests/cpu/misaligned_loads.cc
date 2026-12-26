@@ -4,13 +4,11 @@
 // test_thumb_ldrh_misaligned_quirks and the misaligned LDRH/LDRSH steps of test_arm_ldrh_misaligned_quirks.
 // Their pk_timing_bench screens 16-18 record the same values on a real unit.
 //   make -C tests/cpu check
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cstdio>
 #include <cstring>
 
 #include "cpu.h"
+#include "isolate.h"
 #include "lcd.h"
 #include "rob.h"
 
@@ -42,16 +40,7 @@ bool expect(const char* what, u32 got, u32 want) {
 
 // Each case runs in a child, so a Helpers::panic in one does not hide the others.
 void run(const char* name, bool (*fn)()) {
-    std::fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) {
-        const bool ok = fn();
-        std::fflush(stdout);
-        _exit(ok ? 0 : 1);
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    const bool pass = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    const bool pass = passesIsolated(fn);
     std::printf("%s %s\n", pass ? "PASS" : "FAIL", name);
     if (!pass) failures++;
 }
@@ -114,7 +103,8 @@ bool armLdrh() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    runIsolatedChild(argc, argv);
     run("thumb LDR  reg-offset misaligned", thumbLdrReg);
     run("thumb LDR  imm-offset misaligned", thumbLdrImm);
     run("thumb LDR  SP-relative misaligned", thumbLdrSp);
