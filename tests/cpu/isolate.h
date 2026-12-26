@@ -26,7 +26,12 @@ inline bool passesIsolated(bool (*fn)()) {
     std::fflush(stdout);
     const std::string where = std::to_string(reinterpret_cast<char*>(fn) - &__ImageBase);
     const std::string quoted = std::string("\"") + _pgmptr + "\"";
-    return _spawnl(_P_WAIT, _pgmptr, quoted.c_str(), "--case", where.c_str(), nullptr) == 0;
+    const auto status = _spawnl(_P_WAIT, _pgmptr, quoted.c_str(), "--case", where.c_str(), nullptr);
+    if (status == -1) {
+        std::perror("cannot start the test case");
+        std::exit(1);
+    }
+    return status == 0;
 }
 
 #else
@@ -39,6 +44,10 @@ inline void runIsolatedChild(int, char**) {}
 inline bool passesIsolated(bool (*fn)()) {
     std::fflush(stdout);
     const pid_t pid = fork();
+    if (pid == -1) {
+        std::perror("cannot start the test case");
+        std::exit(1);
+    }
     if (pid == 0) {
         const bool ok = fn();
         std::fflush(stdout);
