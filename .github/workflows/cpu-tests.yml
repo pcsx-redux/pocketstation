@@ -19,6 +19,8 @@ jobs:
         run: make -C tests/cpu check -j"$(nproc)"
       - name: Run the hardware edge-case tests
         run: make -C tests/cpu check-hw-edge -j"$(nproc)"
+      - name: Build with the clang limits of MacOS
+        run: make -C tests/cpu clean check -j1 CXX=clang++ CXXFLAGS="-O1 -fbracket-depth=256"
   savestate:
     runs-on: ubuntu-24.04
     steps:

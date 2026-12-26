@@ -122,7 +122,14 @@ public:
 
     template <typename T, T Begin, T End, class Func>
     static constexpr void static_for(Func&& f) {
-        static_for_impl<T, Begin>( std::forward<Func>(f), std::make_integer_sequence<T, End - Begin>{ } );
+        // In halves, down to short folds: compilers limit how many terms one fold can have, clang to 256 on MacOS.
+        if constexpr (End - Begin > 64) {
+            constexpr T middle = Begin + (End - Begin) / 2;
+            static_for<T, Begin, middle>(f);
+            static_for<T, middle, End>(f);
+        } else {
+            static_for_impl<T, Begin>( std::forward<Func>(f), std::make_integer_sequence<T, End - Begin>{ } );
+        }
     }
 
     static constexpr inline u8 get8BitColor (u8 colorRGB555) {
