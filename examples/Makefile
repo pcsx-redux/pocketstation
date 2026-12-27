@@ -1,6 +1,7 @@
 # PocketStation examples: each one is a memory card file the kernel launches from its menu.
-#   make -C examples           build the .bin files, one .mcd per example, and the test launcher
-#   make -C examples check     run each example headless on the core and check what it does
+#   make -C examples           build the .bin files and one .mcd per example
+#   make -C examples check     start each example from OpenPSK's menu, headless on the core, and check
+#                              what it does
 # Needs an arm-none-eabi toolchain and a host C++ compiler.
 
 CORE     := ..
@@ -13,17 +14,18 @@ ARMFLAGS  = $(ARCHFLAGS) -ffreestanding -nostdlib -fno-builtin -Os -Wall -Wextra
             -fomit-frame-pointer -I../openpsk -Icommon
 LDFLAGS   = $(ARCHFLAGS) -nostdlib -Wl,--build-id=none
 
-EXAMPLES  = hello buttons exchange
+EXAMPLES  = hello buttons exchange exit
 B         = build
 
 # Directory filenames: the 7th character 'P' marks a PocketStation executable.
 NAME_hello    = BAPSKXP00001
 NAME_buttons  = BAPSKXP00002
 NAME_exchange = BAPSKXP00003
+NAME_exit     = BAPSKXP00004
 
-all: $(foreach e,$(EXAMPLES),$(B)/$(e).bin $(B)/$(e).mcd) $(B)/launcher.bin
+all: $(foreach e,$(EXAMPLES),$(B)/$(e).bin $(B)/$(e).mcd)
 
-SUBDIRS = $(B)/common $(B)/openpsk $(B)/launcher $(EXAMPLES:%=$(B)/%)
+SUBDIRS = $(B)/common $(EXAMPLES:%=$(B)/%)
 
 $(B) $(SUBDIRS):
 	$(call makedir,$@)
@@ -50,10 +52,11 @@ $(foreach e,$(EXAMPLES),$(eval $(call example_rule,$(e))))
 $(B)/%.elf: $(B)/%/main.o $(COMMON_OBJS) common/app.ld
 	$(ARM_CC) $(LDFLAGS) -T common/app.ld $(COMMON_OBJS) $< -o $@
 
-# One memory card block: the raw file, padded to 8 KiB. app.ld's FLASH region is that long, so a
-# larger application does not link.
+# The raw file, padded to one memory card block, 8 KiB, or to END_<name>. app.ld's regions are that
+# long, so a larger application does not link.
+END_exit = 0x02004000
 $(B)/%.bin: $(B)/%.elf
-	$(ARM_OBJCOPY) -O binary --gap-fill 0 --pad-to 0x02002000 $< $@
+	$(ARM_OBJCOPY) -O binary --gap-fill 0 --pad-to $(or $(END_$*),0x02002000) $< $@
 
 $(B)/%.mcd: $(B)/%.bin $(B)/mkmcd$(EXE)
 	$(call run,$(B)/mkmcd) $@ $(NAME_$*) $<
@@ -64,30 +67,14 @@ $(HOSTDIR)/mkmcd$(O): tools/mkmcd.cc | $(HOSTDIR)
 $(B)/mkmcd$(EXE): $(HOSTDIR)/mkmcd$(O)
 	$(link)
 
-# ---- test launcher: OpenPSK's objects with an application loader as main ------------------------
+# The exit example's card holds three files, and exit is the second.
+$(B)/exit.mcd: $(B)/hello.bin $(B)/exit.bin $(B)/buttons.bin $(B)/mkmcd$(EXE)
+	$(call run,$(B)/mkmcd) $@ $(foreach e,hello exit buttons,$(NAME_$(e)) $(B)/$(e).bin)
 
-OPENPSK_ASM = crt0 swi irq fiq
-OPENPSK_C   = swi_handlers syscalls com
-LAUNCHER_OBJS = $(foreach o,$(OPENPSK_ASM) $(OPENPSK_C),$(B)/openpsk/$(o).o) \
-                $(B)/launcher/launcher.o $(B)/launcher/launch.o
-
-$(B)/openpsk/%.o: ../openpsk/%.S | $(B)/openpsk
-	$(ARM_CC) $(ARCHFLAGS) -c $< -o $@
-
-$(B)/openpsk/%.o: ../openpsk/%.c $(wildcard ../openpsk/*.h) | $(B)/openpsk
-	$(ARM_CC) $(ARMFLAGS) -c $< -o $@
-
-$(B)/launcher/launcher.o: launcher/launcher.c $(wildcard ../openpsk/*.h) | $(B)/launcher
-	$(ARM_CC) $(ARMFLAGS) -c $< -o $@
-
-$(B)/launcher/launch.o: launcher/launch.S | $(B)/launcher
-	$(ARM_CC) $(ARCHFLAGS) -c $< -o $@
-
-$(B)/launcher.elf: $(LAUNCHER_OBJS) ../openpsk/openpsk.ld
-	$(ARM_CC) $(LDFLAGS) -T ../openpsk/openpsk.ld $(LAUNCHER_OBJS) -o $@
-
-$(B)/launcher.bin: $(B)/launcher.elf
-	$(ARM_OBJCOPY) -O binary --gap-fill 0 --pad-to 0x04004000 $< $@
+# FORCE: rebuild OpenPSK every run, so a check never grades a stale kernel image.
+OPENPSK = ../openpsk/openpsk.bin
+$(OPENPSK): FORCE
+	$(MAKE) -C ../openpsk
 
 # ---- headless checks ------------------------------------------------------------------------------
 
@@ -99,9 +86,16 @@ $(B)/check$(EXE): $(HOSTDIR)/check$(O) $(CORE_OBJS)
 
 check: $(foreach e,$(EXAMPLES),check-$(e))
 
+# From the menu: Fire starts the first file of the card, Right moves to the next one, Left to the
+# previous one. The exchange example is docked once running.
+OSTEPS_hello    = F w1
+OSTEPS_buttons  = F w1
+OSTEPS_exchange = F w1 dock w1
+OSTEPS_exit     = R R L F w1
+
 define check_rule
-check-$(1): $(B)/check$(EXE) $(B)/launcher.bin $(B)/$(1).mcd
-	$$(call run,$(B)/check) $(1) $(B)/launcher.bin $(B)/$(1).mcd
+check-$(1): $(B)/check$(EXE) $(OPENPSK) $(B)/$(1).mcd
+	$$(call run,$(B)/check) $(1) $(OPENPSK) $(B)/$(1).mcd --openpsk $$(OSTEPS_$(1))
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call check_rule,$(e))))
 
@@ -115,6 +109,7 @@ MENU_STEPS    = w2 F U F w3 R w1 F w1
 STEPS_hello   = $(MENU_STEPS)
 STEPS_buttons = $(MENU_STEPS)
 STEPS_exchange = $(MENU_STEPS) dock w1
+STEPS_exit    = w2 F U F w3 R w1 R w1 F w1
 
 check-retail: $(foreach e,$(EXAMPLES),check-retail-$(e))
 
@@ -127,4 +122,5 @@ check-retail-$(1): $(B)/check$(EXE) $(B)/$(1).mcd
 endef
 $(foreach e,$(EXAMPLES),$(eval $(call retail_rule,$(e))))
 
-.PHONY: check-retail $(foreach e,$(EXAMPLES),check-$(e) check-retail-$(e))
+FORCE:
+.PHONY: FORCE check-retail $(foreach e,$(EXAMPLES),check-$(e) check-retail-$(e))

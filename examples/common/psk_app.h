@@ -26,7 +26,7 @@
 struct psk_title {
     char id[2];                /* "SC" */
     unsigned char icon_flag;   /* 11h = one static colour icon frame */
-    unsigned char block;       /* 1 */
+    unsigned char block;       /* length of the file in blocks */
     unsigned char title[64];   /* Shift-JIS, zero padded */
     unsigned char reserved[12];
     unsigned short viewer_frames; /* 50h: 0 = the file viewer uses the first executable icon */
@@ -80,13 +80,15 @@ static inline unsigned psk_flash_write_virtual(unsigned sector, const void *src)
 
 _Static_assert(sizeof(struct psk_title) == 128, "title sector is 80h bytes");
 
-/* The title sector. The entrypoint is crt0's _start; nfuncs is the function table length. */
-#define PSK_TITLE(nfuncs, ...)                                                                     \
+/* The title sector. The entrypoint is crt0's _start; nblocks is the length of the file in 8 KiB
+ * blocks, nfuncs the length of its function table. */
+#define PSK_TITLE(nfuncs, ...) PSK_TITLE_BLOCKS(1, nfuncs, __VA_ARGS__)
+#define PSK_TITLE_BLOCKS(nblocks, nfuncs, ...)                                                     \
     extern void _start(void);                                                                      \
     const struct psk_title psk_title PSK_SECTION(0) = {                                           \
         .id = {'S', 'C'},                                                                          \
         .icon_flag = 0x11,                                                                         \
-        .block = 1,                                                                                \
+        .block = (nblocks),                                                                        \
         .title = {__VA_ARGS__},                                                                    \
         .mcx = {'M', 'C', 'X', '0'},                                                               \
         .exec_icons = 1,                                                                           \
@@ -111,4 +113,34 @@ static inline void psk_set_com(unsigned on) {
 static inline void psk_sense_com(void) {
     register unsigned r0 __asm__("r0");
     __asm__ volatile("swi #0x05" : "=r"(r0) : : "r1", "r2", "r3", "memory");
+}
+
+/* SWI 01h - SetCallbacks(index, proc): index 1 = proc runs on every IRQ. */
+static inline void psk_set_callback(unsigned index, void (*proc)(void)) {
+    register unsigned r0 __asm__("r0") = index;
+    register unsigned r1 __asm__("r1") = (unsigned)proc;
+    __asm__ volatile("swi #0x01" : "+r"(r0) : "r"(r1) : "r2", "r3", "memory");
+}
+
+/* SWI 08h - PrepareExecute(flag, dir_index, param): with flag 1, sets what SWI 09h starts. */
+static inline unsigned psk_prepare_execute(unsigned flag, unsigned dir_index, unsigned param) {
+    register unsigned r0 __asm__("r0") = flag;
+    register unsigned r1 __asm__("r1") = dir_index;
+    register unsigned r2 __asm__("r2") = param;
+    __asm__ volatile("swi #0x08" : "+r"(r0) : "r"(r1), "r"(r2) : "r3", "memory");
+    return r0;
+}
+
+/* SWI 09h - DoExecute(flag): leave the application and start what SWI 08h named. */
+static inline unsigned psk_do_execute(unsigned flag) {
+    register unsigned r0 __asm__("r0") = flag;
+    __asm__ volatile("swi #0x09" : "+r"(r0) : : "r1", "r2", "r3", "memory");
+    return r0;
+}
+
+/* SWI 16h - GetDirIndex(): the first block of the running file. */
+static inline unsigned psk_get_dir_index(void) {
+    register unsigned r0 __asm__("r0");
+    __asm__ volatile("swi #0x16" : "=r"(r0) : : "r1", "r2", "r3", "memory");
+    return r0;
 }

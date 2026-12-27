@@ -12,20 +12,20 @@ PocketStation executable format (title sector with "SC" and "MCX0", icons, entry
 | `hello/` | draws a border and "HELLO" | the LCD read back after one second matches the picture |
 | `buttons/` | five boxes laid out like the keys, filled while held | each button combination fills exactly its boxes |
 | `exchange/` | answers a PS1 program through a two-sector mailbox | the reply the PS1 side reads back is the app's answer |
+| `exit/` | shows the state it was started in, and goes back to the menu on Fire | the state, then exits and starts, docked and undocked |
 
 `common/` holds what every app shares: `psk_app.h` (header layout, helpers), `crt0.S`,
 `app.ld` and the icon regions. Register names come from `../openpsk/hardware.h`.
 `tools/mkmcd.cc` packs `.bin` files into a card image.
 
-## The test launcher
+## On OpenPSK
 
-OpenPSK cannot start an application yet: it has no menu and SWI 09h is a stub. The checks
-therefore boot `launcher/`, which is OpenPSK's own vectors, SWIs and card-link engine with a
-loader in place of OpenPSK's clock demo. It finds the first executable on the card, maps its
-blocks at 0x02000000 through F_BANK_VAL/F_BANK_FLG, sets dir_index and jumps to the entrypoint
-in User mode with r0 = 0. The apps themselves do not depend on the launcher.
+The checks boot `../openpsk/openpsk.bin` and start each example from its menu, with the buttons:
+Right moves to the next file, Left to the previous one, Fire starts it. After a reset the first
+file of the card is selected, after an application exits, that application. A button is held for
+0.1 s, and the menu has a second to come up. The checks do not look at what it draws.
 
-Each check is `build/check <name> build/launcher.bin build/<name>.mcd`.
+Each check is `build/check <name> ../openpsk/openpsk.bin build/<name>.mcd --openpsk <steps>`.
 
 ## On the retail kernel
 

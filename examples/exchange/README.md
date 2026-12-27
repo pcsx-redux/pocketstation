@@ -24,4 +24,4 @@ every loop to follow docking.
 
 The app also lists FUNC 80h in its function table, returning the last reply, for a PS1 that
 uses command 5Bh. The retail kernel serves it; OpenPSK only serves its own FUNC 00h, so on
-the launcher that part of the check is an expected failure for now.
+OpenPSK that part of the check is an expected failure for now.

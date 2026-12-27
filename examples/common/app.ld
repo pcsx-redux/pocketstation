@@ -9,6 +9,7 @@ ENTRY(_start)
 
 MEMORY {
     FLASH (rx) : ORIGIN = 0x02000000, LENGTH = 8K
+    BLOCK2 (rx) : ORIGIN = 0x02002000, LENGTH = 8K
     RAM (rwx)  : ORIGIN = 0x00000200, LENGTH = 1K
 }
 
@@ -41,6 +42,9 @@ SECTIONS {
 
     /* Fixed sectors at the end of the block (the exchange example's mailbox). */
     .psk_data 0x02001F00 : { KEEP(*(.psk_data)) } > FLASH
+
+    /* What a two-block file keeps in its second block (the exit example). */
+    .psk_block2 : { KEEP(*(.psk_block2)) } > BLOCK2
 
     /DISCARD/ : { *(.comment) *(.ARM.attributes) *(.note*) }
 }

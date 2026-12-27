@@ -1,7 +1,7 @@
-// Headless checks for the examples. Boots a kernel (the test launcher) with a card image holding
-// one example, drives it the way the hardware would (time, buttons, the PS1 side of the card
-// link) and compares what comes back.
-//   check hello|buttons|exchange <kernel.bin> <card.mcd>
+// Headless checks for the examples. Boots a kernel with a card image, starts an example from its
+// menu, drives it the way the hardware would (time, buttons, the PS1 side of the card link) and
+// compares what comes back.
+//   check hello|buttons|exchange|exit <kernel.bin> <card.mcd> [--openpsk] <menu steps>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -141,9 +141,7 @@ std::vector<uint8_t> readSector(PocketStation& dev, int sector) {
     return {};
 }
 
-// ---- the examples ---------------------------------------------------------------------------------
-
-// ---- menu navigation (retail kernel) ---------------------------------------------------------------
+// ---- menu navigation ------------------------------------------------------------------------------
 
 // One step of a button script: "w0.5" waits half a second; F R L D U taps Fire, Right, Left,
 // Down or Up (held 0.1 s, then 0.4 s to settle); "dock"/"undock" move the device. Each step's
@@ -184,15 +182,16 @@ bool step(PocketStation& dev, const std::string& s) {
     return true;
 }
 
-PocketStation* boot(const std::vector<uint8_t>& kernel, const std::vector<uint8_t>& card, bool docked) {
+PocketStation* boot(const std::vector<uint8_t>& kernel, const std::vector<uint8_t>& card) {
     auto* dev = new PocketStation;
     dev->setKernel(kernel.data(), kernel.size());
     dev->setFlash(card.data(), card.size());
     dev->reset();
-    if (docked) dev->setDocked(true);
     dev->runCycles(kSecond);
     return dev;
 }
+
+// ---- the examples ---------------------------------------------------------------------------------
 
 Frame borderFrame() {
     Frame f(32, "#" + std::string(30, '.') + "#");
@@ -246,7 +245,7 @@ void buttons(PocketStation& dev) {
     check(lcd(dev) != idle, "buttons: pressing Up changes the LCD");
 }
 
-// The first PocketStation executable in the card directory (the launcher picks the same one).
+// The first PocketStation executable in the card directory (the first one in the menu).
 int appBlock(const std::vector<uint8_t>& card) {
     for (int n = 1; n < 16; n++) {
         const uint8_t* f = card.data() + n * 128;
@@ -307,14 +306,73 @@ void exchange(PocketStation& dev, const std::vector<uint8_t>& card, bool openpsk
     if (ok) failures++;
 }
 
+// What the exit example shows, see exit.c, once it ran for a second.
+Frame exitFrame(int cameBack) {
+    Frame f(32, std::string(32, '.'));
+    f[4][4] = '#';  // CPSR = 10h
+    f[8][1] = '#';  // dir_index = 2
+    f[12] = std::string(32, '#');
+    f[14].replace(0, cameBack, cameBack, '#');
+    return f;
+}
+
+bool exitRuns(PocketStation& dev, int cameBack) { return sameFrame("exit", lcd(dev), exitFrame(cameBack)); }
+
+// Taps a button, and gives the menu, or the app, a second.
+void tap(PocketStation& dev, const char* button) {
+    step(dev, button);
+    step(dev, "w1");
+}
+
+bool menuRuns(PocketStation& dev) {
+    const uint8_t* dirIndex = dev.wramData() + 0xD0;  // the running file, 0 for the menu
+    if (dirIndex[0] == 0 && dirIndex[1] == 0) return true;
+    std::printf("  0D0h: %02X%02Xh\n", dirIndex[1], dirIndex[0]);
+    return false;
+}
+
+void exitApp(PocketStation& dev) {
+    check(dev.lcdEnabled() && exitRuns(dev, 0), "exit: started from the menu, each row as in exit.c");
+
+    // Docked, with the link on, DoExecute does nothing. The PS1 uses the card meanwhile.
+    const auto ram = [&dev] { return std::vector<uint8_t>(dev.wramData() + 0x200, dev.wramData() + 0x700); };
+    const auto before = ram();
+    step(dev, "dock");
+    tap(dev, "F");
+    check(exitRuns(dev, 1), "exit: Fire while docked, the app is still running");
+    const int sector = 15 * 64;
+    const auto data = request(1, 0);
+    check(writeSector(dev, sector, data) && readSector(dev, sector) == data,
+          "exit: docked, a sector written and read back");
+    check(ram() == before, "exit: docked, the kernel left the app's RAM alone");
+    step(dev, "undock");
+
+    int rounds = 0;
+    for (; rounds < 12; rounds++) {
+        tap(dev, "F");
+        if (!menuRuns(dev)) break;
+        tap(dev, "F");
+        if (!exitRuns(dev, 0)) break;
+    }
+    std::printf("  %d times to the menu and back\n", rounds);
+    check(rounds == 12, "exit: Fire goes to the menu, and Fire there starts this file again, 12 times");
+
+    std::printf("back to the menu, then Right and Fire start buttons\n");
+    tap(dev, "F");
+    tap(dev, "R");
+    tap(dev, "F");
+    buttons(dev);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 4) {
         std::fprintf(stderr,
-                     "usage: %s hello|buttons|exchange|nav <kernel.bin> <card.mcd> [--frames DIR] [steps...]\n"
-                     "  with steps (a menu walk for a kernel that launches from its menu), the device boots\n"
-                     "  undocked, runs the steps, then the checks; nav only runs the steps\n",
+                     "usage: %s hello|buttons|exchange|exit|nav <kernel.bin> <card.mcd> [--openpsk] [--frames DIR]\n"
+                     "       [steps...]\n"
+                     "  the device boots undocked, runs the steps (a walk through the kernel's menu), then the\n"
+                     "  checks; nav only runs the steps; --openpsk expects what OpenPSK does not do yet to fail\n",
                      argv[0]);
         return 2;
     }
@@ -328,14 +386,17 @@ int main(int argc, char** argv) {
     }
     std::string frames;
     std::vector<std::string> steps;
+    bool openpsk = false;
     for (int a = 4; a < argc; a++) {
         if (std::string(argv[a]) == "--frames" && a + 1 < argc) {
             frames = argv[++a];
+        } else if (std::string(argv[a]) == "--openpsk") {
+            openpsk = true;
         } else {
             steps.push_back(argv[a]);
         }
     }
-    PocketStation* dev = boot(kernel, card, steps.empty() && test == "exchange");
+    PocketStation* dev = boot(kernel, card);
     saveFrame(*dev, frames, "boot");
     for (const auto& s : steps) {
         if (!step(*dev, s)) return 2;
@@ -349,7 +410,9 @@ int main(int argc, char** argv) {
     } else if (test == "buttons") {
         buttons(*dev);
     } else if (test == "exchange") {
-        exchange(*dev, card, steps.empty());
+        exchange(*dev, card, openpsk);
+    } else if (test == "exit") {
+        exitApp(*dev);
     } else {
         std::fprintf(stderr, "unknown example %s\n", test.c_str());
         return 2;
