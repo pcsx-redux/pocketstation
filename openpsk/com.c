@@ -329,11 +329,24 @@ static void com_arm_for_select(void) {
     PSK_MMIO(COM_CTRL1) = 2;
 }
 
+static void com_end_command(void) {
+    while (!(PSK_MMIO(COM_STAT1) & 2u) && (PSK_MMIO(INT_INPUT) & INT_DOCKED)) {
+    }
+    PSK_MMIO(COM_MODE) = 3;
+    (void)PSK_MMIO(COM_STAT1);
+    PSK_MMIO(COM_CTRL1) = 0;
+    PSK_MMIO(COM_CTRL2) = 3;
+    PSK_MMIO(COM_MODE) = 6;
+    PSK_MMIO(COM_DATA) = 0xFF;
+    PSK_MMIO(INT_ACK) = INT_COM;
+    PSK_MMIO(COM_CTRL1) = 2;
+}
+
 static void com_command(void);
 
 void openpsk_com_service(void) {
     if (psk_comflags() & PSK_CF_COMM_POSSIBLE) com_command();
-    com_arm_for_select();
+    com_end_command();
 }
 
 /* One whole card command, from the select to its last byte. */
