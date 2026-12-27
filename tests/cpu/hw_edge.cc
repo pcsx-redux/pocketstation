@@ -170,6 +170,7 @@ bool releaseClearsRequest() {
 // Only an enabled flash bank answers at the virtual bank in its F_BANK_VAL.
 bool disabledBankMapsNowhere() {
     Rig t;
+    t.bus.reset();
     t.bus.flash.data[1 * 0x2000] = 0x11;
     t.bus.flash.data[5 * 0x2000] = 0x55;
     t.bus.write32Slow(0x06000100 + 1 * 4, 0);
