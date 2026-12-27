@@ -5,7 +5,7 @@
 # add <name> to PROGRAMS. `check` then builds it and runs it with $(KERNEL). It fails the check by
 # returning non-zero. If it needs more arguments, set them in ARGS_<name>.
 CORE     := ../..
-PROGRAMS := flash_swi card_cmd
+PROGRAMS := flash_swi card_cmd card_end
 KERNEL   ?= $(CORE)/openpsk/openpsk.bin
 
 ARGS_flash_swi := build/stub.bin
