@@ -317,9 +317,6 @@ static void card_download_notify(void) {
     if (cb) ((void (*)(unsigned))cb)(val);
 }
 
-/* COM FIQ service body (called from fiq.S on INT bit 6). Runs one whole card command. Gated on
- * ComFlags.9 (communication possible) just like the retail engine - if the link is not enabled and
- * docked, do nothing. */
 /* Idle state of the link between commands: both COM_STAT2 events cleared, and COM_CTRL1 = 2 so
  * the next select of the slot (event bit 1) raises the COM FIQ. The PS1 selects ~60us before its
  * first byte completes, so the handler starts ahead of the byte, as the retail kernel's does. */
@@ -329,6 +326,12 @@ static void com_arm_for_select(void) {
     PSK_MMIO(COM_CTRL1) = 2;
 }
 
+/* End of a command: the retail engine's tail at 0x040011D0-0x040011F2, run after every select, even
+ * one for the pad. The wait for the PS1 to release /SEL (retail 0x040007A8) comes first, because
+ * COM_MODE bit 1 drives /ACK: while the slot is still selected, these writes would acknowledge the
+ * command's last byte, or the pad's first. An undock ends the wait too, otherwise the FIQ would never
+ * return. COM_MODE = 6 then turns the data output off and COM_DATA = 0xFF replaces the last reply
+ * byte, so the PS1 reads 0xFF for the first byte of the next command. */
 static void com_end_command(void) {
     while (!(PSK_MMIO(COM_STAT1) & 2u) && (PSK_MMIO(INT_INPUT) & INT_DOCKED)) {
     }
@@ -344,6 +347,8 @@ static void com_end_command(void) {
 
 static void com_command(void);
 
+/* COM FIQ service body (called from fiq.S on INT bit 6). Runs one whole card command, if ComFlags.9
+ * (communication possible) is set, then puts the link back to idle. */
 void openpsk_com_service(void) {
     if (psk_comflags() & PSK_CF_COMM_POSSIBLE) com_command();
     com_end_command();
