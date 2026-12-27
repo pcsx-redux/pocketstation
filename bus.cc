@@ -534,10 +534,11 @@ void Bus::write32Slow(u32 addr, u32 val) {
 // bank: physical bank [0, 15]
 // vbank: virtual bank [0, 15]
 void Bus::remapFLASH() {
-    u8 mappings[16] = { 0 }; // Index: virtual bank. Output: Corresponding physical bank
+    int mappings[16]; // Index: virtual bank. Output: Corresponding physical bank, -1 for none
+    std::fill(std::begin(mappings), std::end(mappings), -1);
     for (int bank = 0; bank < 16; bank++) {
-        const auto vbank = flash.bankMappings[bank];
-        mappings[vbank] = bank;
+        // A disabled bank maps nowhere, whatever its F_BANK_VAL says.
+        if (flash.enabledBanks & (1 << bank)) mappings[flash.bankMappings[bank]] = bank;
     }
 
     for (int vbank = 0; vbank < 16; vbank++) {
@@ -545,12 +546,12 @@ void Bus::remapFLASH() {
         const u32 vaddr = 0x0200'0000 + vbank * sectorSize;
         auto page = vaddr >> 11;
 
-        if (flash.enabledBanks & (1 << bank))  { // Check if physical bank is mapped
+        if (bank >= 0) {
             readTable[page++] = (uintptr_t)&flash.data[bank * sectorSize];
             readTable[page++] = (uintptr_t)&flash.data[bank * sectorSize + 0x800];
             readTable[page++] = (uintptr_t)&flash.data[bank * sectorSize + 0x1000];
             readTable[page] = (uintptr_t)&flash.data[bank * sectorSize + 0x1800];
-        } else { // Disabled bank, map it all to slowmem
+        } else { // No bank here, map it all to slowmem
             readTable[page++] = 0;
             readTable[page++] = 0;
             readTable[page++] = 0;
