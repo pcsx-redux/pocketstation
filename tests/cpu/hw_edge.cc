@@ -167,6 +167,18 @@ bool releaseClearsRequest() {
     return ok;
 }
 
+// Only an enabled flash bank answers at the virtual bank in its F_BANK_VAL.
+bool disabledBankMapsNowhere() {
+    Rig t;
+    t.bus.flash.data[1 * 0x2000] = 0x11;
+    t.bus.flash.data[5 * 0x2000] = 0x55;
+    t.bus.write32Slow(0x06000100 + 1 * 4, 0);
+    t.bus.write32Slow(0x06000100 + 5 * 4, 0);
+    t.bus.write32Slow(IO::F_BANK_FLG, 1 << 1);
+    const auto page = reinterpret_cast<const u8*>(t.bus.readTable[0x02000000 >> 11]);
+    return expect("virtual bank 0 is mapped", page != nullptr, 1) && expect("its first byte", *page, 0x11);
+}
+
 // STM(2): with the S bit the user-bank r8-r14 are stored whatever the current mode. The retail
 // kernel saves a task's context with STMIA r0!,{sp,lr}^ from SVC.
 bool stmUserBank() {
@@ -312,6 +324,7 @@ int main(int argc, char** argv) {
     run("undefined instruction takes the UND exception", undefinedArm);
     run("INT_MASK_CLR drops a held button request", maskClearsHeldButton);
     run("button release drops its request", releaseClearsRequest);
+    run("a disabled flash bank maps nowhere", disabledBankMapsNowhere);
     run("STM^ stores the user bank from SVC", stmUserBank);
     run("STM^ writes back a banked base in the current mode", stmUserBankBankedBase);
     run("LDM^ without pc loads the user bank", ldmUserBank);
