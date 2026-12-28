@@ -1,0 +1,32 @@
+# For clangd, on top of compile_flags.txt. Paths are from the root of the repository.
+# The emulation core and the programs around it, for the PC.
+If:
+  PathMatch: ([^/]*|(tests|examples/(check|tools))/.*)\.(cc|h)
+  PathExclude: tests/pokket/.*\.h
+CompileFlags:
+  Add: [-xc++, -std=c++20]
+---
+# It expects its includer to have this.
+If:
+  PathMatch: termcolor\.h
+CompileFlags:
+  Add: [-include, cstdint]
+---
+If:
+  PathMatch: tests/pokket/.*\.[ch]
+CompileFlags:
+  Add: [-std=c11, -Itests/pokket/override, -Itests/pokket, '-DPSEMU_TESTDATA_DIR="testdata"']
+---
+# What runs on the PocketStation. It uses no C library, so clangd needs no Arm compiler.
+If:
+  PathMatch: (openpsk|examples)/.*\.[ch]
+CompileFlags:
+  Add:
+    - --target=arm-none-eabi
+    - -march=armv4t
+    - -marm
+    - -ffreestanding
+    - -fno-builtin
+    - -std=c11
+    - -Iopenpsk
+    - -Iexamples/common

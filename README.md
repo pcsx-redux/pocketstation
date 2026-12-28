@@ -109,6 +109,10 @@ make -C openpsk
 
 This creates `openpsk/openpsk.bin`, the 16 KiB kernel image.
 
+clangd works in a fresh clone, for both sides: `compile_flags.txt` and `.clangd` have the flags. It needs neither the
+Arm toolchain nor a build. The `.inl` files are the middle of a class, for `cpu.h` to include, and mean nothing to it on
+their own.
+
 ### Running the tests
 
 The commands are the same on all systems, and each one builds what it needs
